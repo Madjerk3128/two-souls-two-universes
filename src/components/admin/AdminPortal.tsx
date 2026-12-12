@@ -108,8 +108,8 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     });
   };
 
-  const handleHeroUpload = async (files: FileList | null) => {
-    const file = files?.[0];
+  const handleHeroUpload = async (fileList: FileList | null) => {
+    const file = fileList ? Array.from(fileList)[0] : undefined;
     if (!file) return;
     setBusyMsg('Uploading Level 01 Hero Photo to Cloudinary...');
     setUploadPct(0);
@@ -126,10 +126,11 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
   };
 
   const handleMultiUpload = async (
-    files: FileList | null,
+    fileList: FileList | null,
     targetField: 'memoryPhotos' | 'level07Photos',
   ) => {
-    if (!files || files.length === 0) return;
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
     setBusyMsg(`Uploading ${files.length} photo(s) to Cloudinary...`);
     setUploadPct(0);
     try {
@@ -162,8 +163,8 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     }
   };
 
-  const handleSongUpload = async (files: FileList | null) => {
-    const file = files?.[0];
+  const handleSongUpload = async (fileList: FileList | null) => {
+    const file = fileList ? Array.from(fileList)[0] : undefined;
     if (!file) return;
     setBusyMsg(`Uploading ${isRithi ? "Rithi's" : "Krithi's"} Level 07 song to Cloudinary...`);
     setUploadPct(0);
