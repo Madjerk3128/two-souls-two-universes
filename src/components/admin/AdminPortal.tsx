@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -8,6 +9,7 @@ import {
   Cloud,
   ExternalLink,
   ImagePlus,
+  Link2,
   Lock,
   LogOut,
   Music,
@@ -20,14 +22,17 @@ import {
 import { PhotoItem, UniverseContent, UniverseId } from '../../types/experience';
 import { useExperienceStore } from '../../state/useExperienceStore';
 import {
+  CLOUDINARY_CLOUD,
+  CLOUDINARY_PRESET,
   loginAdmin,
   logoutAdmin,
+  openSecretGardenCloudinaryWidget,
+  probeImageDimensions,
   saveUniverseToFirestore,
   subscribeAuth,
   uploadAudioToCloudinary,
   uploadImageToCloudinary,
 } from '../../services/firebaseSync';
-import { processPhotoLocally } from '../../utils/photoProcessor';
 
 type StepKey = 'step1' | 'step2' | 'step3' | 'step4' | 'step5' | 'step6' | 'step7';
 
@@ -52,18 +57,22 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
 
-  // Two completely separate tabs for Rithi & Krithi inside Admin Portal
   const [activeTab, setActiveTab] = useState<UniverseId>('rithi');
   const [activeStep, setActiveStep] = useState<StepKey>('step1');
   const [drafts, setDrafts] = useState<Record<UniverseId, UniverseContent>>(contentByUniverse);
 
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const [heroUrlDraft, setHeroUrlDraft] = useState('');
+  const [memUrlDraft, setMemUrlDraft] = useState('');
+  const [l7UrlDraft, setL7UrlDraft] = useState('');
 
   const heroInputRef = useRef<HTMLInputElement>(null);
   const memInputRef = useRef<HTMLInputElement>(null);
   const level07InputRef = useRef<HTMLInputElement>(null);
   const palaceInputRef = useRef<HTMLInputElement>(null);
+  const treasureInputRef = useRef<HTMLInputElement>(null);
   const songInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -78,43 +87,41 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     return unsub;
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 3600);
+  const showToast = (text: string, error = false) => {
+    setToast({ text, error });
+    window.setTimeout(() => setToast(null), 4200);
   };
 
   const current = drafts[activeTab];
   const isRithi = activeTab === 'rithi';
 
-  const patchCurrent = (updater: (prev: UniverseContent) => UniverseContent) => {
+  const commitUniverseChange = (updater: (prev: UniverseContent) => UniverseContent, autoSync = false) => {
     setDrafts((prev) => {
       const updated = updater(prev[activeTab]);
       setUniverseContent(activeTab, updated);
+      if (autoSync && user) {
+        void saveUniverseToFirestore(activeTab, updated).catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Firebase auto-sync error', true);
+        });
+      }
       return { ...prev, [activeTab]: updated };
     });
-  };
-
-  const uploadSinglePhoto = async (file: File, caption = ''): Promise<PhotoItem> => {
-    try {
-      return await uploadImageToCloudinary(file, caption || 'A special moment held in time.');
-    } catch {
-      // Fallback to crisp local processing if offline / Cloudinary unreachable
-      return await processPhotoLocally(file, 0);
-    }
   };
 
   const handleHeroUpload = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    setBusyMsg('Uploading Level 01 Hero Photo to cloud...');
+    setBusyMsg('Uploading Level 01 Hero Photo to Cloudinary...');
+    setUploadPct(0);
     try {
-      const item = await uploadSinglePhoto(file, 'Opening Hero Memory');
-      patchCurrent((p) => ({ ...p, heroPhoto: item }));
-      showToast('Level 01 Hero Photo updated!');
+      const item = await uploadImageToCloudinary(file, 'Opening Hero Memory', (p) => setUploadPct(p));
+      commitUniverseChange((p) => ({ ...p, heroPhoto: item }), true);
+      showToast('Level 01 Hero Photo uploaded to Cloudinary!');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Photo upload failed');
+      showToast(err instanceof Error ? err.message : 'Cloudinary upload failed', true);
     } finally {
       setBusyMsg(null);
+      setUploadPct(null);
     }
   };
 
@@ -123,41 +130,90 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     targetField: 'memoryPhotos' | 'level07Photos',
   ) => {
     if (!files || files.length === 0) return;
-    setBusyMsg(`Uploading ${files.length} photo(s)...`);
+    setBusyMsg(`Uploading ${files.length} photo(s) to Cloudinary...`);
+    setUploadPct(0);
     try {
       const items: PhotoItem[] = [];
       for (let i = 0; i < files.length; i++) {
-        items.push(await uploadSinglePhoto(files[i], 'Some moments become memories forever.'));
+        const item = await uploadImageToCloudinary(
+          files[i],
+          'Some moments become memories forever.',
+          (p) => setUploadPct(Math.round(((i + p / 100) / files.length) * 100)),
+        );
+        items.push(item);
       }
-      patchCurrent((p) => ({
-        ...p,
-        [targetField]: [...p[targetField], ...items],
-      }));
-      showToast(`Added ${items.length} photo(s) to ${targetField === 'memoryPhotos' ? 'Level 02' : 'Level 07'}!`);
+      commitUniverseChange(
+        (p) => ({
+          ...p,
+          [targetField]: [...p[targetField], ...items],
+        }),
+        true,
+      );
+      showToast(
+        `Uploaded ${items.length} photo(s) to Cloudinary for ${
+          targetField === 'memoryPhotos' ? 'Level 02' : 'Level 07'
+        }!`,
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Upload error');
+      showToast(err instanceof Error ? err.message : 'Cloudinary photo upload failed', true);
     } finally {
       setBusyMsg(null);
+      setUploadPct(null);
     }
   };
 
   const handleSongUpload = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    setBusyMsg(`Uploading ${isRithi ? "Rithi's" : "Krithi's"} Level 07 song...`);
+    setBusyMsg(`Uploading ${isRithi ? "Rithi's" : "Krithi's"} Level 07 song to Cloudinary...`);
+    setUploadPct(0);
     try {
-      const { url, name } = await uploadAudioToCloudinary(file);
-      patchCurrent((p) => ({
-        ...p,
-        level07SongUrl: url,
-        level07SongTitle: name.replace(/\.[^.]+$/, ''),
-      }));
-      showToast(`Uploaded ${isRithi ? "Rithi's" : "Krithi's"} Level 07 song!`);
+      const { url, name } = await uploadAudioToCloudinary(file, (p) => setUploadPct(p));
+      commitUniverseChange(
+        (p) => ({
+          ...p,
+          level07SongUrl: url,
+          level07SongTitle: name.replace(/\.[^.]+$/, ''),
+        }),
+        true,
+      );
+      showToast(`Uploaded ${isRithi ? "Rithi's" : "Krithi's"} Level 07 song to Cloudinary!`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Audio upload failed (paste a direct MP3 URL or verify connection)');
+      showToast(
+        err instanceof Error ? err.message : 'Cloudinary audio upload failed',
+        true,
+      );
     } finally {
       setBusyMsg(null);
+      setUploadPct(null);
     }
+  };
+
+  const handleAddByUrl = async (
+    rawUrl: string,
+    target: 'hero' | 'memoryPhotos' | 'level07Photos',
+  ) => {
+    const url = rawUrl.trim();
+    if (!url) return;
+    const dims = await probeImageDimensions(url);
+    const item: PhotoItem = {
+      id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: url.split('/').pop()?.split('?')[0] || 'memory.jpg',
+      dataUrl: url,
+      width: dims.width,
+      height: dims.height,
+      aspectRatio: dims.width / Math.max(1, dims.height),
+      caption: 'Some moments become memories forever.',
+    };
+    if (target === 'hero') {
+      commitUniverseChange((p) => ({ ...p, heroPhoto: item }), true);
+      setHeroUrlDraft('');
+    } else {
+      commitUniverseChange((p) => ({ ...p, [target]: [...p[target], item] }), true);
+      if (target === 'memoryPhotos') setMemUrlDraft('');
+      else setL7UrlDraft('');
+    }
+    showToast('Cloudinary/Image URL added!');
   };
 
   const handlePublish = async () => {
@@ -166,12 +222,14 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
       setUniverseContent(activeTab, current);
       if (user) {
         await saveUniverseToFirestore(activeTab, current);
-        showToast(`Published ${isRithi ? "Rithi's" : "Krithi's"} updates live to Firebase!`);
+        showToast(`Published ${isRithi ? "Rithi's" : "Krithi's"} universe live to Firebase!`);
       } else {
-        showToast(`Saved ${isRithi ? "Rithi's" : "Krithi's"} updates locally (sign in with Firebase to sync globally)!`);
+        showToast(
+          `Saved locally for preview. Sign in with Firebase Admin to sync globally across all phones!`,
+        );
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save to Firestore');
+      showToast(err instanceof Error ? err.message : 'Failed to save to Firestore', true);
     } finally {
       setBusyMsg(null);
     }
@@ -182,7 +240,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     setAuthError('');
     try {
       await loginAdmin(email.trim(), password);
-      showToast('Welcome to Two Souls Creator Studio!');
+      showToast('Signed in to Secret Garden Creator Studio!');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Invalid credentials');
     }
@@ -193,7 +251,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
     index: number,
     dir: -1 | 1,
   ) => {
-    patchCurrent((p) => {
+    commitUniverseChange((p) => {
       const list = [...p[field]];
       const target = index + dir;
       if (target < 0 || target >= list.length) return p;
@@ -238,7 +296,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
             Two Souls, Two Universes
           </h1>
           <p className="mt-1.5 text-sm text-slate-300">
-            Sign in with your Secret Garden Firebase admin account to upload photos, type messages, and set Level 7 songs live across all devices.
+            Sign in with your Secret Garden Firebase admin email &amp; password. Photos and audio upload directly to Cloudinary (<code className="text-pink-200">{CLOUDINARY_CLOUD}</code> / <code className="text-pink-200">{CLOUDINARY_PRESET}</code>) and sync live to both universes.
           </p>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -286,7 +344,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
               onClick={() => setLocalMode(true)}
               className="text-xs text-slate-300 underline underline-offset-4 hover:text-white"
             >
-              Or edit in Local Preview Mode (same browser only)
+              Or continue in Local Preview Mode (Cloudinary upload still active)
             </button>
           </div>
         </div>
@@ -339,13 +397,45 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
         onChange={async (e) => {
           const file = e.target.files?.[0];
           if (file) {
-            setBusyMsg('Uploading photo...');
+            setBusyMsg('Uploading Level 04 Photo to Cloudinary...');
+            setUploadPct(0);
             try {
-              const item = await uploadSinglePhoto(file, 'Secret Chapter Memory');
-              patchCurrent((p) => ({ ...p, palacePhoto: item }));
-              showToast('Level 04 Photo updated!');
+              const item = await uploadImageToCloudinary(file, 'Secret Chapter Memory', (p) =>
+                setUploadPct(p),
+              );
+              commitUniverseChange((p) => ({ ...p, palacePhoto: item }), true);
+              showToast('Level 04 Photo uploaded to Cloudinary!');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Cloudinary upload failed', true);
             } finally {
               setBusyMsg(null);
+              setUploadPct(null);
+            }
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={treasureInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            setBusyMsg('Uploading Level 05 Photo to Cloudinary...');
+            setUploadPct(0);
+            try {
+              const item = await uploadImageToCloudinary(file, 'Hidden Treasure Memory', (p) =>
+                setUploadPct(p),
+              );
+              commitUniverseChange((p) => ({ ...p, treasurePhoto: item }), true);
+              showToast('Level 05 Photo uploaded to Cloudinary!');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Cloudinary upload failed', true);
+            } finally {
+              setBusyMsg(null);
+              setUploadPct(null);
             }
           }
           e.target.value = '';
@@ -380,9 +470,15 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
               <h1 className="font-display text-2xl font-semibold text-white">
                 Two Souls · Admin Studio
               </h1>
-              <p className="flex items-center gap-1.5 text-xs text-slate-400">
-                <Cloud className="h-3.5 w-3.5 text-emerald-400" />
-                {user ? `Live Firebase Sync (${user.email})` : 'Local Preview Sync Mode'}
+              <p className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1 text-emerald-300">
+                  <Cloud className="h-3.5 w-3.5" />
+                  Cloudinary ({CLOUDINARY_CLOUD} / {CLOUDINARY_PRESET})
+                </span>
+                <span>·</span>
+                <span>
+                  {user ? `Firebase Live Sync (${user.email})` : 'Local Sync (Sign in for multi-device)'}
+                </span>
               </p>
             </div>
           </div>
@@ -453,7 +549,6 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
 
       {/* Main Editor Body */}
       <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-8 lg:grid-cols-[260px_1fr]">
-        {/* Left Step Selector */}
         <aside className="flex flex-row gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible">
           {STEP_LABELS.map((s) => (
             <button
@@ -474,8 +569,8 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
           ))}
         </aside>
 
-        {/* Active Step Form */}
         <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-7">
+          {/* STEP 1 */}
           {activeStep === 'step1' && (
             <div className="space-y-6">
               <div>
@@ -483,27 +578,60 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   Step 1 — Level 01 Opening &amp; First Photo ({isRithi ? 'Rithi' : 'Krithi'})
                 </h2>
                 <p className="mt-1 text-sm text-slate-400">
-                  This first photograph &amp; welcome message appear immediately when {isRithi ? 'Rithi' : 'Krithi'} opens her universe on Level 01.
+                  Upload via Secret Garden Cloudinary (`{CLOUDINARY_CLOUD}`) — displays immediately on {isRithi ? "Rithi's" : "Krithi's"} Level 01 3D pedestal.
                 </p>
               </div>
 
-              {/* Hero Photo Upload Card */}
-              <div className="rounded-2xl border border-white/10 bg-black/30 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-2xl border border-white/10 bg-black/30 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-white">Level 01 First Hero Photo</span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => heroInputRef.current?.click()}
                       className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-slate-950"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      {current.heroPhoto ? 'Replace Photo' : 'Upload First Photo'}
+                      {current.heroPhoto ? 'Upload Replacement' : 'Upload to Cloudinary'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSecretGardenCloudinaryWidget(
+                          'image',
+                          false,
+                          (info) => {
+                            const w = info.width || 1200;
+                            const h = info.height || 900;
+                            commitUniverseChange(
+                              (p) => ({
+                                ...p,
+                                heroPhoto: {
+                                  id: `hero-${Date.now()}`,
+                                  name: `${info.original_filename || 'hero'}.${info.format || 'jpg'}`,
+                                  dataUrl: info.secure_url,
+                                  width: w,
+                                  height: h,
+                                  aspectRatio: w / Math.max(1, h),
+                                  caption: 'Opening Hero Memory',
+                                },
+                              }),
+                              true,
+                            );
+                            showToast('Uploaded via Cloudinary Widget!');
+                          },
+                          (msg) => showToast(msg, true),
+                        )
+                      }
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-pink-300/35 bg-pink-500/15 px-4 text-xs font-medium text-pink-100"
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      Cloudinary Widget
                     </button>
                     {current.heroPhoto && (
                       <button
                         type="button"
-                        onClick={() => patchCurrent((p) => ({ ...p, heroPhoto: null }))}
+                        onClick={() => commitUniverseChange((p) => ({ ...p, heroPhoto: null }), true)}
                         className="inline-flex h-10 items-center gap-1 rounded-full border border-rose-400/30 bg-rose-950/30 px-3 text-xs text-rose-200"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -513,33 +641,60 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   </div>
                 </div>
 
+                {/* Direct URL Paste */}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="url"
+                    value={heroUrlDraft}
+                    onChange={(e) => setHeroUrlDraft(e.target.value)}
+                    placeholder="Or paste existing Cloudinary image URL (https://res.cloudinary.com/...)"
+                    className="flex-1 min-w-[220px] rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddByUrl(heroUrlDraft, 'hero')}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-medium text-white"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Set URL
+                  </button>
+                </div>
+
                 {current.heroPhoto ? (
-                  <div className="mt-4 flex flex-col items-center gap-3 rounded-xl bg-black/50 p-4 sm:flex-row">
+                  <div className="flex flex-col items-center gap-4 rounded-xl bg-black/50 p-4 sm:flex-row">
                     <img
                       src={current.heroPhoto.dataUrl}
                       alt="Hero memory preview"
                       className="max-h-52 max-w-xs rounded-lg object-contain"
                     />
-                    <div className="flex-1 text-xs text-slate-300">
+                    <div className="flex-1 w-full space-y-2 text-xs text-slate-300">
                       <p className="font-medium text-white">Displayed on Level 01 3D Pedestal</p>
+                      <a
+                        href={current.heroPhoto.dataUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block truncate font-mono text-[11px] text-emerald-300 underline"
+                      >
+                        {current.heroPhoto.dataUrl}
+                      </a>
                       <input
                         type="text"
                         value={current.heroPhoto.caption}
                         onChange={(e) =>
-                          patchCurrent((p) =>
+                          commitUniverseChange((p) =>
                             p.heroPhoto
                               ? { ...p, heroPhoto: { ...p.heroPhoto, caption: e.target.value } }
                               : p,
                           )
                         }
                         placeholder="Caption for first photo..."
-                        className="mt-2 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
+                        className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                       />
                     </div>
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-slate-400">
-                    No first hero photo uploaded yet — click Upload First Photo above.
+                  <p className="text-xs text-slate-400">
+                    No first hero photo uploaded yet — click Upload to Cloudinary above.
                   </p>
                 )}
               </div>
@@ -551,7 +706,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     type="text"
                     value={current.openingHeadline}
                     onChange={(e) =>
-                      patchCurrent((p) => ({ ...p, openingHeadline: e.target.value }))
+                      commitUniverseChange((p) => ({ ...p, openingHeadline: e.target.value }))
                     }
                     className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white"
                   />
@@ -563,7 +718,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     type="text"
                     value={current.openingSubtext}
                     onChange={(e) =>
-                      patchCurrent((p) => ({ ...p, openingSubtext: e.target.value }))
+                      commitUniverseChange((p) => ({ ...p, openingSubtext: e.target.value }))
                     }
                     className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white"
                   />
@@ -572,24 +727,82 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
             </div>
           )}
 
+          {/* STEP 2 */}
           {activeStep === 'step2' && (
             <div className="space-y-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="font-display text-2xl font-semibold text-white">
                     Step 2 — Level 02 Memories &amp; Message
                   </h2>
                   <p className="mt-1 text-sm text-slate-400">
-                    Upload the photos and custom message that appear in Level 02&apos;s 3D floating frames &amp; rotating memory cube.
+                    Upload photographs via Cloudinary and write the custom Level 02 message shown to {isRithi ? 'Rithi' : 'Krithi'}.
                   </p>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => memInputRef.current?.click()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-slate-950"
+                  >
+                    <ImagePlus className="h-4 w-4" />
+                    Upload Photos to Cloudinary
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSecretGardenCloudinaryWidget(
+                        'image',
+                        true,
+                        (info) => {
+                          const w = info.width || 1200;
+                          const h = info.height || 900;
+                          commitUniverseChange(
+                            (p) => ({
+                              ...p,
+                              memoryPhotos: [
+                                ...p.memoryPhotos,
+                                {
+                                  id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                  name: `${info.original_filename || 'memory'}.${info.format || 'jpg'}`,
+                                  dataUrl: info.secure_url,
+                                  width: w,
+                                  height: h,
+                                  aspectRatio: w / Math.max(1, h),
+                                  caption: 'Some moments become memories forever.',
+                                },
+                              ],
+                            }),
+                            true,
+                          );
+                          showToast('Photo added via Cloudinary Widget!');
+                        },
+                        (msg) => showToast(msg, true),
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-pink-300/35 bg-pink-500/15 px-4 text-xs font-medium text-pink-100"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    Cloudinary Widget
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  value={memUrlDraft}
+                  onChange={(e) => setMemUrlDraft(e.target.value)}
+                  placeholder="Or paste an existing Cloudinary photo URL..."
+                  className="flex-1 min-w-[220px] rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white"
+                />
                 <button
                   type="button"
-                  onClick={() => memInputRef.current?.click()}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-slate-950"
+                  onClick={() => void handleAddByUrl(memUrlDraft, 'memoryPhotos')}
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-medium text-white"
                 >
-                  <ImagePlus className="h-4 w-4" />
-                  Add Level 02 Photos
+                  <Link2 className="h-3.5 w-3.5" />
+                  Add URL
                 </button>
               </div>
 
@@ -599,19 +812,23 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   <input
                     type="text"
                     value={current.level02Title}
-                    onChange={(e) => patchCurrent((p) => ({ ...p, level02Title: e.target.value }))}
+                    onChange={(e) =>
+                      commitUniverseChange((p) => ({ ...p, level02Title: e.target.value }))
+                    }
                     className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white"
                   />
                 </label>
 
                 <label className="block">
                   <span className="text-xs font-medium text-slate-300">
-                    Level 02 Custom Message (Shown in Level 02 — Read-Only for {isRithi ? 'Rithi' : 'Krithi'})
+                    Level 02 Custom Message (Read-only on {isRithi ? "Rithi's" : "Krithi's"} screen)
                   </span>
                   <textarea
                     rows={3}
                     value={current.level02Message}
-                    onChange={(e) => patchCurrent((p) => ({ ...p, level02Message: e.target.value }))}
+                    onChange={(e) =>
+                      commitUniverseChange((p) => ({ ...p, level02Message: e.target.value }))
+                    }
                     className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm text-white"
                   />
                 </label>
@@ -621,35 +838,49 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                 photos={current.memoryPhotos}
                 onReorder={(idx, dir) => moveItem('memoryPhotos', idx, dir)}
                 onCaptionChange={(id, caption) =>
-                  patchCurrent((p) => ({
+                  commitUniverseChange((p) => ({
                     ...p,
                     memoryPhotos: p.memoryPhotos.map((m) => (m.id === id ? { ...m, caption } : m)),
                   }))
                 }
                 onReplace={async (id, file) => {
-                  setBusyMsg('Replacing photo...');
+                  setBusyMsg('Uploading replacement to Cloudinary...');
+                  setUploadPct(0);
                   try {
-                    const replacement = await uploadSinglePhoto(file);
-                    patchCurrent((p) => ({
-                      ...p,
-                      memoryPhotos: p.memoryPhotos.map((m) =>
-                        m.id === id ? { ...replacement, caption: m.caption } : m,
-                      ),
-                    }));
+                    const replacement = await uploadImageToCloudinary(file, '', (p) =>
+                      setUploadPct(p),
+                    );
+                    commitUniverseChange(
+                      (p) => ({
+                        ...p,
+                        memoryPhotos: p.memoryPhotos.map((m) =>
+                          m.id === id ? { ...replacement, caption: m.caption } : m,
+                        ),
+                      }),
+                      true,
+                    );
+                    showToast('Replaced photo on Cloudinary!');
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Replace failed', true);
                   } finally {
                     setBusyMsg(null);
+                    setUploadPct(null);
                   }
                 }}
                 onRemove={(id) =>
-                  patchCurrent((p) => ({
-                    ...p,
-                    memoryPhotos: p.memoryPhotos.filter((m) => m.id !== id),
-                  }))
+                  commitUniverseChange(
+                    (p) => ({
+                      ...p,
+                      memoryPhotos: p.memoryPhotos.filter((m) => m.id !== id),
+                    }),
+                    true,
+                  )
                 }
               />
             </div>
           )}
 
+          {/* STEP 3 */}
           {activeStep === 'step3' && (
             <div className="space-y-5">
               <div>
@@ -668,7 +899,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                       type="text"
                       value={art.title}
                       onChange={(e) =>
-                        patchCurrent((p) => ({
+                        commitUniverseChange((p) => ({
                           ...p,
                           artifacts: p.artifacts.map((a, i) =>
                             i === idx ? { ...a, title: e.target.value } : a,
@@ -681,7 +912,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                       type="text"
                       value={art.subtitle}
                       onChange={(e) =>
-                        patchCurrent((p) => ({
+                        commitUniverseChange((p) => ({
                           ...p,
                           artifacts: p.artifacts.map((a, i) =>
                             i === idx ? { ...a, subtitle: e.target.value } : a,
@@ -695,7 +926,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     rows={2}
                     value={art.message}
                     onChange={(e) =>
-                      patchCurrent((p) => ({
+                      commitUniverseChange((p) => ({
                         ...p,
                         artifacts: p.artifacts.map((a, i) =>
                           i === idx ? { ...a, message: e.target.value } : a,
@@ -709,6 +940,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
             </div>
           )}
 
+          {/* STEP 4 */}
           {activeStep === 'step4' && (
             <div className="space-y-5">
               <h2 className="font-display text-2xl font-semibold text-white">
@@ -722,7 +954,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   rows={4}
                   value={current.palaceOrLibrarySecret}
                   onChange={(e) =>
-                    patchCurrent((p) => ({ ...p, palaceOrLibrarySecret: e.target.value }))
+                    commitUniverseChange((p) => ({ ...p, palaceOrLibrarySecret: e.target.value }))
                   }
                   className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm text-white"
                 />
@@ -731,14 +963,14 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
               <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-200">
-                    Optional Level 04 Featured Photo
+                    Optional Level 04 Featured Photo (Cloudinary)
                   </span>
                   <button
                     type="button"
                     onClick={() => palaceInputRef.current?.click()}
                     className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-slate-950"
                   >
-                    {current.palacePhoto ? 'Change Photo' : 'Upload Photo'}
+                    {current.palacePhoto ? 'Replace Photo' : 'Upload to Cloudinary'}
                   </button>
                 </div>
                 {current.palacePhoto && (
@@ -750,7 +982,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     />
                     <button
                       type="button"
-                      onClick={() => patchCurrent((p) => ({ ...p, palacePhoto: null }))}
+                      onClick={() => commitUniverseChange((p) => ({ ...p, palacePhoto: null }), true)}
                       className="text-xs text-rose-300 underline"
                     >
                       Remove
@@ -761,6 +993,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
             </div>
           )}
 
+          {/* STEP 5 */}
           {activeStep === 'step5' && (
             <div className="space-y-5">
               <h2 className="font-display text-2xl font-semibold text-white">
@@ -774,14 +1007,48 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   rows={5}
                   value={current.treasureOrHiddenLetter}
                   onChange={(e) =>
-                    patchCurrent((p) => ({ ...p, treasureOrHiddenLetter: e.target.value }))
+                    commitUniverseChange((p) => ({ ...p, treasureOrHiddenLetter: e.target.value }))
                   }
                   className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm text-white"
                 />
               </label>
+
+              <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-200">
+                    Optional Level 05 Featured Photo (Cloudinary)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => treasureInputRef.current?.click()}
+                    className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-slate-950"
+                  >
+                    {current.treasurePhoto ? 'Replace Photo' : 'Upload to Cloudinary'}
+                  </button>
+                </div>
+                {current.treasurePhoto && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <img
+                      src={current.treasurePhoto.dataUrl}
+                      alt="Level 05 memory"
+                      className="h-24 rounded-lg object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitUniverseChange((p) => ({ ...p, treasurePhoto: null }), true)
+                      }
+                      className="text-xs text-rose-300 underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
+          {/* STEP 6 */}
           {activeStep === 'step6' && (
             <div className="space-y-5">
               <h2 className="font-display text-2xl font-semibold text-white">
@@ -793,7 +1060,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   type="text"
                   value={current.celebrationHeadline}
                   onChange={(e) =>
-                    patchCurrent((p) => ({ ...p, celebrationHeadline: e.target.value }))
+                    commitUniverseChange((p) => ({ ...p, celebrationHeadline: e.target.value }))
                   }
                   className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white"
                 />
@@ -804,7 +1071,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   rows={3}
                   value={current.celebrationSubtext}
                   onChange={(e) =>
-                    patchCurrent((p) => ({ ...p, celebrationSubtext: e.target.value }))
+                    commitUniverseChange((p) => ({ ...p, celebrationSubtext: e.target.value }))
                   }
                   className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm text-white"
                 />
@@ -814,13 +1081,16 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                 <input
                   type="text"
                   value={current.cakePlaque}
-                  onChange={(e) => patchCurrent((p) => ({ ...p, cakePlaque: e.target.value }))}
+                  onChange={(e) =>
+                    commitUniverseChange((p) => ({ ...p, cakePlaque: e.target.value }))
+                  }
                   className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white"
                 />
               </label>
             </div>
           )}
 
+          {/* STEP 7 */}
           {activeStep === 'step7' && (
             <div className="space-y-6">
               <div>
@@ -828,27 +1098,53 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   Step 7 — Level 07 Memories &amp; Dedicated Song ({isRithi ? 'Rithi' : 'Krithi'})
                 </h2>
                 <p className="mt-1 text-sm text-slate-400">
-                  Upload a unique song specifically for {isRithi ? "Rithi's" : "Krithi's"} Level 07 gallery &amp; slideshow, plus extra final gallery photographs.
+                  Upload a unique MP3/Audio song to Cloudinary specifically for {isRithi ? "Rithi's" : "Krithi's"} Level 07 gallery &amp; slideshow, plus extra final gallery photos.
                 </p>
               </div>
 
-              {/* Dedicated Song Uploader */}
               <div className="rounded-2xl border border-amber-300/25 bg-amber-950/15 p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Music className="h-5 w-5 text-amber-300" />
                     <span className="text-sm font-semibold text-white">
                       Level 07 Dedicated Song ({isRithi ? 'Rithi' : 'Krithi'})
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => songInputRef.current?.click()}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-amber-300 px-5 text-xs font-semibold text-slate-950"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    Upload MP3 / Audio Song
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => songInputRef.current?.click()}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-amber-300 px-5 text-xs font-semibold text-slate-950"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Upload Audio to Cloudinary
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSecretGardenCloudinaryWidget(
+                          'video',
+                          false,
+                          (info) => {
+                            commitUniverseChange(
+                              (p) => ({
+                                ...p,
+                                level07SongUrl: info.secure_url,
+                                level07SongTitle: info.original_filename || p.level07SongTitle,
+                              }),
+                              true,
+                            );
+                            showToast('Song uploaded via Cloudinary Widget!');
+                          },
+                          (msg) => showToast(msg, true),
+                        )
+                      }
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-amber-300/35 bg-amber-300/15 px-4 text-xs font-medium text-amber-100"
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      Cloudinary Audio Widget
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -858,20 +1154,20 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                       type="text"
                       value={current.level07SongTitle}
                       onChange={(e) =>
-                        patchCurrent((p) => ({ ...p, level07SongTitle: e.target.value }))
+                        commitUniverseChange((p) => ({ ...p, level07SongTitle: e.target.value }))
                       }
                       className="mt-1 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-xs text-slate-300">Audio URL (auto-filled after upload)</span>
+                    <span className="text-xs text-slate-300">Cloudinary Audio URL</span>
                     <input
                       type="url"
                       value={current.level07SongUrl}
                       onChange={(e) =>
-                        patchCurrent((p) => ({ ...p, level07SongUrl: e.target.value }))
+                        commitUniverseChange((p) => ({ ...p, level07SongUrl: e.target.value }))
                       }
-                      placeholder="https://res.cloudinary.com/..."
+                      placeholder="https://res.cloudinary.com/asddty0u/video/upload/..."
                       className="mt-1 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                     />
                   </label>
@@ -885,7 +1181,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                       min={0}
                       value={current.level07SongStartSec}
                       onChange={(e) =>
-                        patchCurrent((p) => ({
+                        commitUniverseChange((p) => ({
                           ...p,
                           level07SongStartSec: Math.max(0, Number(e.target.value) || 0),
                         }))
@@ -900,7 +1196,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                       min={0}
                       value={current.level07SongEndSec}
                       onChange={(e) =>
-                        patchCurrent((p) => ({
+                        commitUniverseChange((p) => ({
                           ...p,
                           level07SongEndSec: Math.max(0, Number(e.target.value) || 0),
                         }))
@@ -915,7 +1211,9 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     <audio controls src={current.level07SongUrl} className="h-10 flex-1 min-w-[220px]" />
                     <button
                       type="button"
-                      onClick={() => patchCurrent((p) => ({ ...p, level07SongUrl: '' }))}
+                      onClick={() =>
+                        commitUniverseChange((p) => ({ ...p, level07SongUrl: '' }), true)
+                      }
                       className="text-xs text-rose-300 underline"
                     >
                       Remove Song
@@ -924,23 +1222,79 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                 )}
               </div>
 
-              {/* Level 07 Extra Gallery Photos */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold text-white">
                     Level 07 Gallery &amp; Slideshow Photos
                   </h3>
                   <p className="text-xs text-slate-400">
-                    All Step 1 &amp; Step 2 photos automatically join Level 07, plus any extra photos you add here.
+                    All Step 1 &amp; Step 2 photos automatically join Level 07, plus any extra photos uploaded here.
                   </p>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => level07InputRef.current?.click()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-slate-950"
+                  >
+                    <ImagePlus className="h-4 w-4" />
+                    Upload Level 07 Photos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSecretGardenCloudinaryWidget(
+                        'image',
+                        true,
+                        (info) => {
+                          const w = info.width || 1200;
+                          const h = info.height || 900;
+                          commitUniverseChange(
+                            (p) => ({
+                              ...p,
+                              level07Photos: [
+                                ...p.level07Photos,
+                                {
+                                  id: `l7-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                  name: `${info.original_filename || 'memory'}.${info.format || 'jpg'}`,
+                                  dataUrl: info.secure_url,
+                                  width: w,
+                                  height: h,
+                                  aspectRatio: w / Math.max(1, h),
+                                  caption: 'Some moments become memories forever.',
+                                },
+                              ],
+                            }),
+                            true,
+                          );
+                          showToast('Photo added via Cloudinary Widget!');
+                        },
+                        (msg) => showToast(msg, true),
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-pink-300/35 bg-pink-500/15 px-4 text-xs font-medium text-pink-100"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    Cloudinary Widget
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  value={l7UrlDraft}
+                  onChange={(e) => setL7UrlDraft(e.target.value)}
+                  placeholder="Or paste an existing Cloudinary photo URL..."
+                  className="flex-1 min-w-[220px] rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white"
+                />
                 <button
                   type="button"
-                  onClick={() => level07InputRef.current?.click()}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-white px-5 text-xs font-semibold text-slate-950"
+                  onClick={() => void handleAddByUrl(l7UrlDraft, 'level07Photos')}
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-medium text-white"
                 >
-                  <ImagePlus className="h-4 w-4" />
-                  Add Level 07 Photos
+                  <Link2 className="h-3.5 w-3.5" />
+                  Add URL
                 </button>
               </div>
 
@@ -948,7 +1302,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                 photos={current.level07Photos}
                 onReorder={(idx, dir) => moveItem('level07Photos', idx, dir)}
                 onCaptionChange={(id, caption) =>
-                  patchCurrent((p) => ({
+                  commitUniverseChange((p) => ({
                     ...p,
                     level07Photos: p.level07Photos.map((m) =>
                       m.id === id ? { ...m, caption } : m,
@@ -956,24 +1310,37 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                   }))
                 }
                 onReplace={async (id, file) => {
-                  setBusyMsg('Replacing photo...');
+                  setBusyMsg('Uploading replacement to Cloudinary...');
+                  setUploadPct(0);
                   try {
-                    const replacement = await uploadSinglePhoto(file);
-                    patchCurrent((p) => ({
-                      ...p,
-                      level07Photos: p.level07Photos.map((m) =>
-                        m.id === id ? { ...replacement, caption: m.caption } : m,
-                      ),
-                    }));
+                    const replacement = await uploadImageToCloudinary(file, '', (p) =>
+                      setUploadPct(p),
+                    );
+                    commitUniverseChange(
+                      (p) => ({
+                        ...p,
+                        level07Photos: p.level07Photos.map((m) =>
+                          m.id === id ? { ...replacement, caption: m.caption } : m,
+                        ),
+                      }),
+                      true,
+                    );
+                    showToast('Replaced photo on Cloudinary!');
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Replace failed', true);
                   } finally {
                     setBusyMsg(null);
+                    setUploadPct(null);
                   }
                 }}
                 onRemove={(id) =>
-                  patchCurrent((p) => ({
-                    ...p,
-                    level07Photos: p.level07Photos.filter((m) => m.id !== id),
-                  }))
+                  commitUniverseChange(
+                    (p) => ({
+                      ...p,
+                      level07Photos: p.level07Photos.filter((m) => m.id !== id),
+                    }),
+                    true,
+                  )
                 }
               />
 
@@ -984,7 +1351,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     type="text"
                     value={current.level07ClosingLine1}
                     onChange={(e) =>
-                      patchCurrent((p) => ({ ...p, level07ClosingLine1: e.target.value }))
+                      commitUniverseChange((p) => ({ ...p, level07ClosingLine1: e.target.value }))
                     }
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                   />
@@ -995,7 +1362,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     type="text"
                     value={current.level07ClosingLine2}
                     onChange={(e) =>
-                      patchCurrent((p) => ({ ...p, level07ClosingLine2: e.target.value }))
+                      commitUniverseChange((p) => ({ ...p, level07ClosingLine2: e.target.value }))
                     }
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                   />
@@ -1006,7 +1373,7 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
                     type="text"
                     value={current.level07ClosingSignoff}
                     onChange={(e) =>
-                      patchCurrent((p) => ({ ...p, level07ClosingSignoff: e.target.value }))
+                      commitUniverseChange((p) => ({ ...p, level07ClosingSignoff: e.target.value }))
                     }
                     className="mt-1 w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white"
                   />
@@ -1017,18 +1384,31 @@ export const AdminPortal: React.FC<{ onExitToPublic?: () => void }> = ({ onExitT
         </section>
       </div>
 
-      {/* Busy / Toast Notifications */}
+      {/* Busy / Progress / Toast Notifications */}
       {(busyMsg || toast) && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full border border-white/15 bg-[#120b1c]/95 px-5 py-3 text-xs font-medium text-white shadow-2xl backdrop-blur-xl">
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full border px-5 py-3 text-xs font-medium text-white shadow-2xl backdrop-blur-xl ${
+            toast?.error
+              ? 'border-rose-400/40 bg-rose-950/90'
+              : 'border-white/15 bg-[#120b1c]/95'
+          }`}
+        >
           {busyMsg ? (
             <>
               <Sparkles className="h-4 w-4 animate-spin text-pink-300" />
-              <span>{busyMsg}</span>
+              <span>
+                {busyMsg} {uploadPct !== null ? `${uploadPct}%` : ''}
+              </span>
+            </>
+          ) : toast?.error ? (
+            <>
+              <AlertCircle className="h-4 w-4 text-rose-300" />
+              <span>{toast.text}</span>
             </>
           ) : (
             <>
               <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              <span>{toast}</span>
+              <span>{toast?.text}</span>
             </>
           )}
         </div>
@@ -1091,11 +1471,19 @@ const PhotoListEditor: React.FC<PhotoListEditorProps> = ({
             />
           </div>
 
-          <div className="flex-1 space-y-2">
+          <div className="flex-1 space-y-1.5 min-w-0">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Photo #{idx + 1}</span>
               <span>{photo.width} × {photo.height}</span>
             </div>
+            <a
+              href={photo.dataUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="block truncate font-mono text-[10px] text-emerald-300/90 underline"
+            >
+              {photo.dataUrl}
+            </a>
             <input
               type="text"
               value={photo.caption}

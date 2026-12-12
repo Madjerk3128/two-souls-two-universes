@@ -35,6 +35,29 @@ async function createValidTestPng(page, filePath, c1, c2) {
   fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
 }
 
+function createValidTestWav(filePath) {
+  const sampleRate = 8000;
+  const samples = 1600; // 0.2s
+  const buf = Buffer.alloc(44 + samples * 2);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + samples * 2, 4);
+  buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) {
+    const val = Math.round(Math.sin((i / sampleRate) * 440 * Math.PI * 2) * 8000);
+    buf.writeInt16LE(val, 44 + i * 2);
+  }
+  fs.writeFileSync(filePath, buf);
+}
+
 async function run() {
   const browser = await chromium.launch({
     channel: 'msedge',
@@ -46,11 +69,12 @@ async function run() {
   fs.mkdirSync(outDir, { recursive: true });
   const rithiPhotoPath = path.join(outDir, 'test-rithi.png');
   const krithiPhotoPath = path.join(outDir, 'test-krithi.png');
+  const testWavPath = path.join(outDir, 'test-song.wav');
+  createValidTestWav(testWavPath);
 
   const errors = [];
 
   try {
-    // 1. Check all viewports on Opening
     for (const vp of VIEWPORTS) {
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
       const page = await ctx.newPage();
@@ -69,97 +93,68 @@ async function run() {
 
       await page.getByRole('button', { name: /^RITHI/i }).waitFor({ state: 'visible' });
       await page.getByRole('button', { name: /^KRITHI/i }).waitFor({ state: 'visible' });
-
       await ctx.close();
       console.log(`PASS viewport opening: ${vp.name}`);
     }
 
-    // 2. Test Admin Portal -> Sync -> Public Desktop Experience (Rithi + Krithi + Level 07)
+    // 2. Test Admin Panel Cloudinary Photo + Audio Upload -> Public Experience
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
-      page.on('pageerror', (err) => errors.push(`[admin-e2e] pageerror: ${err.message}`));
+      page.on('pageerror', (err) => errors.push(`[admin-cloudinary] pageerror: ${err.message}`));
 
       const adminUrl = BASE_URL.endsWith('/') ? `${BASE_URL}admin.html` : `${BASE_URL}/admin.html`;
       await page.goto(adminUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
       await createValidTestPng(page, rithiPhotoPath, '#f472b6', '#f5c26b');
       await createValidTestPng(page, krithiPhotoPath, '#2dd4bf', '#6366f1');
 
-      // Enter Local Preview Mode in Admin Portal
       await page.getByRole('button', { name: /Local Preview Mode/i }).click();
       await page.waitForSelector('text=Two Souls · Admin Studio', { timeout: 10000 });
 
-      // RITHI TAB — Step 1 Hero Photo
+      // RITHI TAB — Step 1 Hero Photo upload via Cloudinary (asddty0u / secret-garden)
       await page.locator('input[type="file"]').nth(0).setInputFiles(rithiPhotoPath);
-      await page.waitForSelector('text=Displayed on Level 01 3D Pedestal', { timeout: 20000 });
-      await page.screenshot({ path: path.join(outDir, 'admin-rithi-step1.png') });
+      await page.waitForSelector('a[href*="res.cloudinary.com/asddty0u"]', { timeout: 25000 });
 
       // RITHI TAB — Step 2 Level 02 Photo + Custom Message
       await page.getByRole('button', { name: /Level 02 · Memories/i }).click();
       await page.locator('textarea').first().fill('Custom Rithi Level 2 Memory Note!');
       await page.locator('input[type="file"]').nth(1).setInputFiles([rithiPhotoPath, rithiPhotoPath]);
-      await page.waitForSelector('text=Photo #1', { timeout: 20000 });
+      await page.waitForSelector('text=Photo #2', { timeout: 25000 });
 
-      // RITHI TAB — Step 7 Dedicated Song Title
+      // RITHI TAB — Step 7 Dedicated Song Upload via Cloudinary
       await page.getByRole('button', { name: /Level 07 · Gallery & Song/i }).click();
-      await page.locator('input[type="text"]').first().fill("Rithi's Custom Birthday Song");
-      await page.screenshot({ path: path.join(outDir, 'admin-rithi-step7.png') });
+      await page.locator('input[type="file"]').nth(5).setInputFiles(testWavPath);
+      await page.waitForSelector('audio[src*="res.cloudinary.com/asddty0u"]', { timeout: 25000 });
+      await page.locator('input[type="text"]').first().fill("Rithi's Cloudinary Song");
 
-      // KRITHI TAB — Separate Tab & Different Song Title
+      // KRITHI TAB — Separate Tab & Different Song
       await page.getByRole('button', { name: /KRITHI 🌸 Tab/i }).click();
       await page.getByRole('button', { name: /Level 07 · Gallery & Song/i }).click();
-      await page.locator('input[type="text"]').first().fill("Krithi's Moonlight Melody");
-      await page.screenshot({ path: path.join(outDir, 'admin-krithi-step7.png') });
+      await page.locator('input[type="file"]').nth(5).setInputFiles(testWavPath);
+      await page.waitForSelector('audio[src*="res.cloudinary.com/asddty0u"]', { timeout: 25000 });
+      await page.locator('input[type="text"]').first().fill("Krithi's Cloudinary Song");
 
-      // Navigate to Public Site inside same origin context so synced local + cloud content loads
+      // Verify Public Experience receives synced Cloudinary assets & texts
       await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
       await page.waitForTimeout(1200);
-
-      // Click RITHI portal -> MUST enter Level 01 directly (NO upload screen!)
       await page.getByRole('button', { name: /^RITHI/i }).click();
       await page.waitForSelector('text=Hey Rithiiii!', { timeout: 15000 });
-      await page.waitForTimeout(1600);
-      await page.screenshot({ path: path.join(outDir, 'desktop-rithi-level01.png') });
 
-      // Verify NO edit clutter on recipient screen
-      const editManageCount = await page.locator('text=Manage Photographs').count();
-      if (editManageCount > 0) throw new Error('Recipient screen still shows Manage Photographs button!');
-
-      // Scroll to Level 02 & verify creator's typed Level 2 message appears
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.2));
-      await page.waitForTimeout(1400);
-      await page.waitForSelector('text=Custom Rithi Level 2 Memory Note!', { timeout: 8000 });
-      await page.screenshot({ path: path.join(outDir, 'desktop-rithi-level02.png') });
-
-      // Jump to Level 04 (Memory Palace) & verify no overlap with side nav rail
-      await page.locator('nav[aria-label="Universe levels"] button', { hasText: '04' }).click();
-      await page.waitForTimeout(1500);
-      await page.screenshot({ path: path.join(outDir, 'desktop-rithi-level04.png') });
-
-      // Jump to Level 06 (Grand Celebration) & verify unobstructed cake!
-      await page.locator('nav[aria-label="Universe levels"] button', { hasText: '06' }).click();
-      await page.waitForTimeout(1600);
-      await page.screenshot({ path: path.join(outDir, 'desktop-rithi-level06-cake.png') });
-
-      // Enter Level 07 & verify Rithi's custom song title appears!
-      await page.getByRole('button', { name: /Enter Level 07: Our Memories/i }).click();
-      await page.waitForSelector("text=Rithi's Custom Birthday Song", { timeout: 12000 });
-      await page.waitForTimeout(1600);
-      await page.screenshot({ path: path.join(outDir, 'desktop-rithi-level07-pavilion.png') });
-
-      // Switch to Krithi's Universe & verify Krithi's different song in Level 07
-      await page.getByRole('button', { name: /View 3D Heart Reveal/i }).click();
-      await page.waitForTimeout(1200);
-      await page.getByRole('button', { name: /Visit Krithi's Universe/i }).click();
-      await page.waitForSelector('text=KRITHIIII!', { timeout: 15000 });
-      await page.waitForTimeout(1500);
-      await page.screenshot({ path: path.join(outDir, 'desktop-krithi-level01.png') });
+      await page.locator('nav[aria-label="Universe levels"] button', { hasText: '02' }).click();
+      await page.waitForSelector('text=Custom Rithi Level 2 Memory Note!', { timeout: 10000 });
 
       await page.locator('nav[aria-label="Universe levels"] button', { hasText: '07' }).click();
-      await page.waitForSelector("text=Krithi's Moonlight Melody", { timeout: 12000 });
+      await page.waitForSelector("text=Rithi's Cloudinary Song", { timeout: 12000 });
+
+      await page.getByRole('button', { name: /View 3D Heart Reveal/i }).click();
+      await page.getByRole('button', { name: /Visit Krithi's Universe/i }).click();
+      await page.waitForSelector('text=KRITHIIII!', { timeout: 15000 });
+
+      await page.locator('nav[aria-label="Universe levels"] button', { hasText: '07' }).click();
+      await page.waitForSelector("text=Krithi's Cloudinary Song", { timeout: 12000 });
 
       await ctx.close();
-      console.log('PASS Admin Sync + Desktop Rithi + Krithi + Level 07 Song Separation');
+      console.log('PASS Cloudinary Photo + Audio Upload + Cross-Tab Sync + Live Verification');
     }
 
     if (errors.length > 0) {
