@@ -389,7 +389,7 @@ export const OpeningUniverse: React.FC = () => {
     setSelected(id);
     selectUniverse(id);
     window.setTimeout(() => {
-      setStage('photo-studio');
+      setStage('universe');
     }, 980);
   };
 
@@ -406,22 +406,31 @@ export const OpeningUniverse: React.FC = () => {
         <CosmicEnvironment selected={selected} onSelect={handleChoosePortal} />
       </Canvas>
 
-      {/* Top Subtle Audio Button */}
+      {/* Top Subtle Audio + Discreet Creator Admin Link */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between px-4 py-4 sm:px-8">
         <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300/80">
           Cosmic Gateway
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.unlock();
-            toggleMute();
-          }}
-          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/65 text-slate-100 backdrop-blur-md transition hover:border-white/35"
-        >
-          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <a
+            href="./admin.html"
+            title="Creator Admin Studio"
+            className="flex h-10 items-center rounded-full border border-white/10 bg-slate-950/55 px-3 font-mono text-[10px] uppercase tracking-widest text-slate-400 backdrop-blur-md transition hover:border-white/30 hover:text-white"
+          >
+            Admin
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              toggleMute();
+            }}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/65 text-slate-100 backdrop-blur-md transition hover:border-white/35"
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
 
       {/* Editorial Cosmic Header Overlay */}

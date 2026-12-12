@@ -8,8 +8,14 @@ class ProceduralSoundEngine {
   private ambientTimer: number | null = null;
   private mode: AudioMode = 'opening';
   private muted = false;
-  private volume = 0.55;
+  private volume = 0.65;
   private step = 0;
+
+  // Custom HTML5 Audio track for Level 7 (separate per person via Admin Portal)
+  private customAudio: HTMLAudioElement | null = null;
+  private activeSongUrl = '';
+  private songStartSec = 0;
+  private songEndSec = 0;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -35,12 +41,19 @@ class ProceduralSoundEngine {
     if (this.ambientTimer === null) {
       this.startAmbientLoop();
     }
+    if (this.customAudio && this.customAudio.paused && !this.muted && this.mode === 'slideshow') {
+      void this.customAudio.play().catch(() => {});
+    }
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.12);
+    }
+    if (this.customAudio) {
+      this.customAudio.muted = muted;
+      this.customAudio.volume = muted ? 0 : this.volume;
     }
   }
 
@@ -49,12 +62,77 @@ class ProceduralSoundEngine {
     if (this.masterGain && this.ctx && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.1);
     }
+    if (this.customAudio && !this.muted) {
+      this.customAudio.volume = this.volume;
+    }
   }
 
   public setMode(mode: AudioMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
     this.step = 0;
+    if (mode !== 'slideshow') {
+      this.stopCustomSong();
+    }
+  }
+
+  /**
+   * Plays the custom song uploaded in the Admin Portal for Level 07.
+   * Respects trim range (startSec -> endSec) and fades smoothly.
+   */
+  public playCustomSong(url: string, startSec = 0, endSec = 0): boolean {
+    if (!url || !url.trim()) {
+      this.stopCustomSong();
+      return false;
+    }
+
+    const cleanUrl = url.trim();
+    if (this.customAudio && this.activeSongUrl === cleanUrl) {
+      this.customAudio.muted = this.muted;
+      this.customAudio.volume = this.muted ? 0 : this.volume;
+      if (this.customAudio.paused) {
+        void this.customAudio.play().catch(() => {});
+      }
+      return true;
+    }
+
+    this.stopCustomSong();
+    this.activeSongUrl = cleanUrl;
+    this.songStartSec = Math.max(0, startSec || 0);
+    this.songEndSec = Math.max(0, endSec || 0);
+
+    const audio = new Audio(cleanUrl);
+    audio.crossOrigin = 'anonymous';
+    audio.loop = true;
+    audio.muted = this.muted;
+    audio.volume = this.muted ? 0 : this.volume;
+
+    audio.addEventListener('loadedmetadata', () => {
+      if (this.songStartSec > 0 && this.songStartSec < audio.duration) {
+        audio.currentTime = this.songStartSec;
+      }
+    });
+
+    audio.addEventListener('timeupdate', () => {
+      if (this.songEndSec > this.songStartSec + 1 && audio.currentTime >= this.songEndSec) {
+        audio.currentTime = this.songStartSec;
+      }
+    });
+
+    this.customAudio = audio;
+    void audio.play().catch(() => {
+      // Browser autoplay may wait for the next tap; unlock() will resume cleanly
+    });
+    return true;
+  }
+
+  public stopCustomSong(): void {
+    if (this.customAudio) {
+      this.customAudio.pause();
+      this.customAudio.src = '';
+      this.customAudio = null;
+    }
+    this.activeSongUrl = '';
   }
 
   private playTone(
@@ -94,9 +172,10 @@ class ProceduralSoundEngine {
     if (this.ambientTimer !== null) return;
     this.ambientTimer = window.setInterval(() => {
       if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      // Pause procedural synth pad whenever a real custom Level 7 song is playing
+      if (this.mode === 'slideshow' && this.customAudio && !this.customAudio.paused) return;
 
       if (this.mode === 'opening') {
-        // Deep celestial shimmer (C#m9 / E major atmospheric)
         const scale = [220, 277.18, 329.63, 415.3, 493.88, 659.25];
         const note = scale[this.step % scale.length];
         this.playTone(note, 3.2, 'sine', 0.045, 0.45);
@@ -104,7 +183,6 @@ class ProceduralSoundEngine {
           this.playTone(110, 4.5, 'triangle', 0.035, 1.0);
         }
       } else if (this.mode === 'rithi') {
-        // Warm, golden magical harp/celesta identity (Fmaj9 / Dmaj warmth)
         const rithiNotes = [261.63, 329.63, 392.0, 440.0, 523.25, 659.25, 587.33, 440.0];
         const note = rithiNotes[this.step % rithiNotes.length];
         this.playTone(note, 2.4, 'sine', 0.055, 0.04, 4);
@@ -113,7 +191,6 @@ class ProceduralSoundEngine {
           this.playTone(174.61, 4.2, 'sine', 0.04, 0.9);
         }
       } else if (this.mode === 'krithi') {
-        // Peaceful enchanted moonlit water-bell & flute pad (Em9 / Cmaj7)
         const krithiNotes = [246.94, 293.66, 369.99, 493.88, 587.33, 440.0, 392.0, 329.63];
         const note = krithiNotes[this.step % krithiNotes.length];
         this.playTone(note, 3.0, 'sine', 0.048, 0.22, -3);
@@ -121,7 +198,6 @@ class ProceduralSoundEngine {
           this.playTone(164.81, 4.6, 'sine', 0.038, 1.1);
         }
       } else if (this.mode === 'slideshow') {
-        // Warm nostalgic piano/pad progression
         const chords = [
           [261.63, 329.63, 392.0, 493.88],
           [220.0, 261.63, 329.63, 392.0],

@@ -38,6 +38,7 @@ export const SharedPhotoFrame: React.FC<SharedPhotoFrameProps> = ({
   useEffect(() => {
     let disposed = false;
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     const tex = new THREE.Texture(img);
     img.onload = () => {
       if (disposed) {

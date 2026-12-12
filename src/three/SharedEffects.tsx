@@ -2,6 +2,76 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PhotoItem } from '../types/experience';
+import { getGlowSpriteTexture } from './proceduralPBR';
+
+/**
+ * Soft volumetric light shaft cone (no harsh polygon edges).
+ */
+export const VolumetricBeam3D: React.FC<{
+  position: [number, number, number];
+  rotation?: [number, number, number];
+  radiusTop?: number;
+  radiusBottom?: number;
+  height?: number;
+  color: string;
+  opacity?: number;
+}> = ({
+  position,
+  rotation = [0, 0, 0],
+  radiusTop = 0.6,
+  radiusBottom = 3.2,
+  height = 14,
+  color,
+  opacity = 0.16,
+}) => {
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(color) },
+          uOpacity: { value: opacity },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          varying vec3 vViewPos;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewPos = -mvPos.xyz;
+            vNormal = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          varying vec3 vViewPos;
+          void main() {
+            float verticalFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+            vec3 viewDir = normalize(vViewPos);
+            float fresnel = pow(abs(dot(normalize(vNormal), viewDir)), 1.6);
+            gl_FragColor = vec4(uColor, verticalFade * fresnel * uOpacity);
+          }
+        `,
+      }),
+    [color, opacity],
+  );
+
+  useEffect(() => () => mat.dispose(), [mat]);
+
+  return (
+    <mesh position={position} rotation={rotation} material={mat}>
+      <cylinderGeometry args={[radiusTop, radiusBottom, height, 28, 1, true]} />
+    </mesh>
+  );
+};
 
 /**
  * Animated 3D butterflies with flapping left/right wings orbiting a center point.
@@ -79,7 +149,7 @@ export const Butterflies3D: React.FC<{
 };
 
 /**
- * Scroll-driven blooming 3D flower whose petals open smoothly with `bloomProgress`.
+ * Scroll-driven blooming 3D flower whose petals open smoothly with scroll progress.
  */
 export const BloomingFlower3D: React.FC<{
   position: [number, number, number];
@@ -95,38 +165,35 @@ export const BloomingFlower3D: React.FC<{
   useFrame(() => {
     if (!petalsRef.current) return;
     const raw = (scrollRef.current - bloomStart) / Math.max(0.01, bloomEnd - bloomStart);
-    const bloom = THREE.MathUtils.clamp(raw, 0.15, 1);
+    const bloom = THREE.MathUtils.clamp(raw, 0.25, 1);
     petalsRef.current.children.forEach((petal) => {
-      const targetTilt = THREE.MathUtils.lerp(0.25, 1.15, bloom);
+      const targetTilt = THREE.MathUtils.lerp(0.28, 1.15, bloom);
       petal.rotation.x = THREE.MathUtils.lerp(petal.rotation.x, targetTilt, 0.08);
     });
   });
 
   return (
     <group position={position} scale={scale}>
-      {/* Stem */}
       <mesh position={[0, -0.35, 0]}>
         <cylinderGeometry args={[0.04, 0.055, 0.7, 8]} />
         <meshStandardMaterial color="#1f6f54" roughness={0.65} />
       </mesh>
-      {/* Glowing Core */}
       <mesh position={[0, 0.06, 0]}>
         <sphereGeometry args={[0.14, 12, 12]} />
-        <meshStandardMaterial color={coreColor} emissive={coreColor} emissiveIntensity={0.75} />
+        <meshStandardMaterial color={coreColor} emissive={coreColor} emissiveIntensity={0.85} />
       </mesh>
-      {/* Petals */}
       <group ref={petalsRef}>
-        {Array.from({ length: 7 }).map((_, i) => {
-          const ang = (i / 7) * Math.PI * 2;
+        {Array.from({ length: 8 }).map((_, i) => {
+          const ang = (i / 8) * Math.PI * 2;
           return (
             <group key={i} rotation={[0, ang, 0]}>
-              <mesh position={[0, 0.16, 0.14]} scale={[0.55, 1, 0.35]}>
+              <mesh position={[0, 0.16, 0.15]} scale={[0.55, 1, 0.35]}>
                 <sphereGeometry args={[0.2, 10, 10]} />
                 <meshStandardMaterial
                   color={petalColor}
                   emissive={petalColor}
-                  emissiveIntensity={0.22}
-                  roughness={0.35}
+                  emissiveIntensity={0.28}
+                  roughness={0.32}
                 />
               </mesh>
             </group>
@@ -159,11 +226,12 @@ export const MemoryCube3D: React.FC<{
       const photo = photos[i % photos.length];
       const mat = new THREE.MeshStandardMaterial({
         color: '#221b35',
-        roughness: 0.3,
-        metalness: 0.08,
+        roughness: 0.55,
+        metalness: 0.05,
       });
       if (photo) {
         const img = new Image();
+        img.crossOrigin = 'anonymous';
         img.onload = () => {
           if (!alive) return;
           const canvas = document.createElement('canvas');
@@ -186,6 +254,9 @@ export const MemoryCube3D: React.FC<{
             tex.colorSpace = THREE.SRGBColorSpace;
             textures.push(tex);
             mat.map = tex;
+            mat.emissiveMap = tex;
+            mat.emissive.set('#ffffff');
+            mat.emissiveIntensity = 0.28;
             mat.color.set('#ffffff');
             mat.needsUpdate = true;
           }
@@ -205,9 +276,9 @@ export const MemoryCube3D: React.FC<{
 
   useFrame(({ clock }, delta) => {
     if (!cubeRef.current) return;
-    cubeRef.current.rotation.y += delta * 0.38;
-    cubeRef.current.rotation.x = Math.sin(clock.getElapsedTime() * 0.5) * 0.22;
-    cubeRef.current.position.y = position[1] + Math.sin(clock.getElapsedTime() * 1.1) * 0.16;
+    cubeRef.current.rotation.y += delta * 0.34;
+    cubeRef.current.rotation.x = Math.sin(clock.getElapsedTime() * 0.5) * 0.2;
+    cubeRef.current.position.y = position[1] + Math.sin(clock.getElapsedTime() * 1.1) * 0.14;
   });
 
   return (
@@ -233,7 +304,8 @@ export const MemoryCube3D: React.FC<{
 };
 
 /**
- * Floating 3D celebration balloons cluster.
+ * Perimeter floating 3D balloons arranged cleanly to the left, right, and behind the cake
+ * so no balloon ever blocks the front view of the birthday cake.
  */
 export const Balloons3D: React.FC<{
   center: [number, number, number];
@@ -244,14 +316,16 @@ export const Balloons3D: React.FC<{
   const balloons = useMemo(
     () =>
       Array.from({ length: count }).map((_, i) => {
-        const ang = (i / count) * Math.PI * 2;
-        const r = 3.2 + (i % 3) * 1.1;
+        // Fan behind and to the sides (-145deg to +145deg around back -Z) leaving front +Z camera lane open
+        const frac = count > 1 ? i / (count - 1) : 0.5;
+        const ang = -Math.PI * 0.85 + frac * Math.PI * 1.7;
+        const r = 5.4 + (i % 3) * 1.15;
         return {
-          x: Math.cos(ang) * r,
-          y: 1.5 + (i % 4) * 0.8,
-          z: Math.sin(ang) * r,
+          x: Math.sin(ang) * r,
+          y: 2.3 + (i % 4) * 0.75,
+          z: -Math.cos(ang) * r - 1.2,
           color: colors[i % colors.length],
-          speed: 0.7 + (i % 3) * 0.25,
+          speed: 0.65 + (i % 3) * 0.22,
           phase: i * 0.9,
         };
       }),
@@ -274,17 +348,17 @@ export const Balloons3D: React.FC<{
       {balloons.map((b, i) => (
         <group key={i} position={[b.x, b.y, b.z]}>
           <mesh scale={[0.92, 1.18, 0.92]}>
-            <sphereGeometry args={[0.38, 18, 18]} />
+            <sphereGeometry args={[0.42, 20, 20]} />
             <meshPhysicalMaterial
               color={b.color}
-              roughness={0.18}
+              roughness={0.14}
               metalness={0.12}
-              clearcoat={0.85}
-              clearcoatRoughness={0.12}
+              clearcoat={0.9}
+              clearcoatRoughness={0.1}
             />
           </mesh>
-          <mesh position={[0, -0.82, 0]}>
-            <cylinderGeometry args={[0.008, 0.008, 0.9, 6]} />
+          <mesh position={[0, -0.95, 0]}>
+            <cylinderGeometry args={[0.008, 0.008, 1.05, 6]} />
             <meshBasicMaterial color="#e2e8f0" transparent opacity={0.45} />
           </mesh>
         </group>
@@ -294,72 +368,16 @@ export const Balloons3D: React.FC<{
 };
 
 /**
- * Interactive flickering candle flames for the 3D birthday cake.
- */
-export const CakeCandleFlames: React.FC<{
-  position: [number, number, number];
-  scale?: number;
-  lit: boolean;
-  flameColor: string;
-  onToggle: () => void;
-}> = ({ position, scale = 1, lit, flameColor, onToggle }) => {
-  const flamesRef = useRef<THREE.Group>(null);
-  const offsets: [number, number, number][] = useMemo(() => {
-    return Array.from({ length: 5 }).map((_, k) => {
-      const ang = (k / 5) * Math.PI * 2;
-      const r = k > 0 ? 0.28 : 0;
-      return [r * Math.cos(ang), 2.38, r * Math.sin(ang)];
-    });
-  }, []);
-
-  useFrame(({ clock }) => {
-    if (!flamesRef.current || !lit) return;
-    const t = clock.getElapsedTime();
-    flamesRef.current.children.forEach((child, i) => {
-      const flicker = 0.88 + Math.sin(t * 14 + i * 2.1) * 0.14;
-      child.scale.set(flicker, 1.15 + Math.cos(t * 11 + i) * 0.15, flicker);
-    });
-  });
-
-  return (
-    <group
-      ref={flamesRef}
-      position={position}
-      scale={scale}
-      onClick={(e) => {
-        e.stopPropagation();
-        onToggle();
-      }}
-      onPointerOver={() => {
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={() => {
-        document.body.style.cursor = 'auto';
-      }}
-    >
-      {offsets.map((pos, i) => (
-        <group key={i} position={pos} visible={lit}>
-          <mesh scale={[0.7, 1.45, 0.7]}>
-            <sphereGeometry args={[0.055, 10, 10]} />
-            <meshBasicMaterial color={flameColor} />
-          </mesh>
-          {i === 0 && <pointLight color={flameColor} intensity={3.5} distance={7} />}
-        </group>
-      ))}
-    </group>
-  );
-};
-
-/**
- * GPU-friendly particle fireworks bursting continuously around the celebration stage.
+ * Soft circular radial bokeh fireworks (never square pixels).
  */
 export const Fireworks3D: React.FC<{
   center: [number, number, number];
   palette: string[];
   active: boolean;
   count?: number;
-}> = ({ center, palette, active, count = 160 }) => {
+}> = ({ center, palette, active, count = 180 }) => {
   const pointsRef = useRef<THREE.Points>(null);
+  const glowTex = useMemo(() => getGlowSpriteTexture(), []);
 
   const { positions, velocities, colors } = useMemo(() => {
     const pos = new Float32Array(count * 3);
@@ -369,13 +387,13 @@ export const Fireworks3D: React.FC<{
 
     for (let i = 0; i < count; i++) {
       const burstGroup = i % 3;
-      const originX = (burstGroup - 1) * 4.5;
-      const originY = 4.5 + (burstGroup % 2) * 1.6;
-      const originZ = -3.5 + burstGroup * 1.5;
+      const originX = (burstGroup - 1) * 5.0;
+      const originY = 5.4 + (burstGroup % 2) * 1.6;
+      const originZ = -4.5 + burstGroup * 1.4;
 
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const speed = 1.6 + Math.random() * 2.2;
+      const speed = 1.8 + Math.random() * 2.4;
 
       pos[i * 3] = originX;
       pos[i * 3 + 1] = originY;
@@ -400,14 +418,14 @@ export const Fireworks3D: React.FC<{
     const arr = attr.array as Float32Array;
     for (let i = 0; i < count; i++) {
       const burstGroup = i % 3;
-      const cycle = (t * 0.55 + burstGroup * 0.33) % 1;
-      const originX = (burstGroup - 1) * 4.5;
-      const originY = 4.5 + (burstGroup % 2) * 1.6;
-      const originZ = -3.5 + burstGroup * 1.5;
+      const cycle = (t * 0.52 + burstGroup * 0.33) % 1;
+      const originX = (burstGroup - 1) * 5.0;
+      const originY = 5.4 + (burstGroup % 2) * 1.6;
+      const originZ = -4.5 + burstGroup * 1.4;
 
-      arr[i * 3] = originX + velocities[i * 3] * cycle * 1.6;
-      arr[i * 3 + 1] = originY + velocities[i * 3 + 1] * cycle * 1.6 - cycle * cycle * 1.4;
-      arr[i * 3 + 2] = originZ + velocities[i * 3 + 2] * cycle * 1.6;
+      arr[i * 3] = originX + velocities[i * 3] * cycle * 1.7;
+      arr[i * 3 + 1] = originY + velocities[i * 3 + 1] * cycle * 1.7 - cycle * cycle * 1.3;
+      arr[i * 3 + 2] = originZ + velocities[i * 3 + 2] * cycle * 1.7;
     }
     attr.needsUpdate = true;
   });
@@ -421,10 +439,11 @@ export const Fireworks3D: React.FC<{
         <bufferAttribute attach="attributes-color" args={[colors, 3]} />
       </bufferGeometry>
       <pointsMaterial
-        size={0.16}
+        map={glowTex}
+        size={0.42}
         vertexColors
         transparent
-        opacity={0.92}
+        opacity={0.95}
         depthWrite={false}
         blending={THREE.AdditiveBlending}
       />

@@ -12,4 +12,4 @@
 - [x] **Checkpoint 10:** Dual Web Audio API soundtracks, SFX, and UI polish
 - [x] **Checkpoint 11:** Mobile performance optimization (lazy loading, instancing, dynamic quality)
 - [x] **Checkpoint 12:** Complete QA across 360px, 375px, 390px, 414px, 430px & 1440px
-- [ ] **Checkpoint 13:** Public deployment & live URL verification
+- [x] **Checkpoint 13:** Public deployment & live URL verification (`https://madjerk3128.github.io/two-souls-two-universes/`)

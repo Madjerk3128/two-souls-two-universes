@@ -8,7 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Heart,
-  ImagePlus,
+  Music,
   Pause,
   Play,
   RotateCcw,
@@ -19,14 +19,13 @@ import {
 import { PhotoItem } from '../../types/experience';
 import { useExperienceStore } from '../../state/useExperienceStore';
 import { SharedPhotoFrame } from '../../three/SharedPhotoFrame';
+import { VolumetricBeam3D } from '../../three/SharedEffects';
 import { createSkyDomeMaterial } from '../../three/shaders';
+import { getMarbleTextures } from '../../three/proceduralPBR';
 import { soundEngine } from '../../audio/SoundEngine';
 
 type Level07View = 'gallery' | 'slideshow' | 'heart-finale';
 
-/**
- * Interactive 3D Gallery Scene (Part A) OR 3D Heart Composition Finale (Part E)
- */
 const Gallery3DScene: React.FC<{
   mode: 'gallery' | 'heart-finale';
   photos: PhotoItem[];
@@ -36,30 +35,30 @@ const Gallery3DScene: React.FC<{
   const { camera, size } = useThree();
   const isPortrait = size.width < size.height;
   const carouselRef = useRef<THREE.Group>(null);
+  const marble = useMemo(() => getMarbleTextures(isRithi ? 'rose' : 'moon'), [isRithi]);
+
   const skyMat = useMemo(
     () =>
       isRithi
-        ? createSkyDomeMaterial('#0e0619', '#2b103a', '#431438')
-        : createSkyDomeMaterial('#040b18', '#0e1e3f', '#0d3b4c'),
+        ? createSkyDomeMaterial('#150826', '#3d1552', '#701a4b')
+        : createSkyDomeMaterial('#061024', '#0f2854', '#0d5e66'),
     [isRithi],
   );
 
   useEffect(() => () => skyMat.dispose(), [skyMat]);
 
-  // Reset camera cleanly when switching between Gallery and Heart Finale
   useEffect(() => {
     if (mode === 'gallery') {
-      camera.position.set(0, 2.2, isPortrait ? 13.5 : 11.5);
-      camera.lookAt(0, 1.4, 0);
+      camera.position.set(0, 2.5, isPortrait ? 13.8 : 11.8);
+      camera.lookAt(0, 1.5, 0);
     } else {
       camera.position.set(0, 1.2, isPortrait ? 11.5 : 8.5);
       camera.lookAt(0, 1.6, 0);
     }
   }, [mode, camera, isPortrait]);
 
-  // Parametric heart positions for all photos (Part E)
   const heartSlots = useMemo(() => {
-    const total = Math.max(8, photos.length);
+    const total = Math.max(10, photos.length);
     return Array.from({ length: total }).map((_, idx) => {
       const t = (idx / total) * Math.PI * 2;
       const hx = 16 * Math.pow(Math.sin(t), 3);
@@ -81,7 +80,6 @@ const Gallery3DScene: React.FC<{
     }
     if (mode === 'heart-finale') {
       const targetZ = isPortrait ? 21.5 : 17.5;
-      // Slowly move the camera backwards to reveal the complete glowing heart composition
       camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetZ, Math.min(1, delta * 0.35));
       camera.position.x = Math.sin(t * 0.15) * 1.2;
       camera.position.y = 1.4 + Math.cos(t * 0.18) * 0.35;
@@ -94,11 +92,11 @@ const Gallery3DScene: React.FC<{
 
   return (
     <>
-      <ambientLight intensity={0.72} />
-      <directionalLight position={[8, 14, 10]} intensity={0.85} color="#fff7ed" />
-      <pointLight position={[0, 4, 4]} color={accentColor} intensity={2.0} distance={24} />
+      <ambientLight intensity={0.78} />
+      <directionalLight position={[8, 14, 10]} intensity={1.1} color="#fff7ed" />
+      <pointLight position={[0, 4.5, 4]} color={accentColor} intensity={2.4} distance={26} />
 
-      <mesh material={skyMat} scale={120}>
+      <mesh material={skyMat} scale={130}>
         <sphereGeometry args={[1, 28, 28]} />
       </mesh>
       <Stars radius={65} depth={45} count={2400} factor={3.2} fade speed={0.35} />
@@ -113,17 +111,52 @@ const Gallery3DScene: React.FC<{
             maxPolarAngle={Math.PI * 0.58}
             minPolarAngle={Math.PI * 0.28}
           />
-          {/* Reflective Gallery Floor */}
+
+          {/* Celestial Veined-Marble Pavilion Floor */}
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.6, 0]} receiveShadow>
-            <circleGeometry args={[14, 48]} />
+            <circleGeometry args={[14.5, 48]} />
             <meshStandardMaterial
-              color={isRithi ? '#1d0d29' : '#08182b'}
-              metalness={0.82}
-              roughness={0.18}
+              map={marble.map}
+              normalMap={marble.normalMap}
+              roughnessMap={marble.roughnessMap}
+              metalness={0.55}
+              roughness={0.22}
             />
           </mesh>
+          <mesh position={[0, -1.56, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[10.5, 0.08, 12, 64]} />
+            <meshStandardMaterial color={frameColor} metalness={0.88} roughness={0.2} />
+          </mesh>
 
-          {/* Curved Memory Wall in Back */}
+          {/* Colonnade Memory Pavilion Pillars + Volumetric Light Shafts (offset away from center camera sightline) */}
+          {Array.from({ length: 8 }).map((_, i) => {
+            const ang = ((i + 0.5) / 8) * Math.PI * 2;
+            const px = Math.sin(ang) * 10.6;
+            const pz = Math.cos(ang) * 10.6;
+            return (
+              <group key={`col-${i}`} position={[px, 2.2, pz]}>
+                <mesh>
+                  <cylinderGeometry args={[0.22, 0.28, 7.6, 16]} />
+                  <meshStandardMaterial map={marble.map} normalMap={marble.normalMap} roughness={0.32} />
+                </mesh>
+                <mesh position={[0, 3.8, 0]}>
+                  <sphereGeometry args={[0.32, 12, 12]} />
+                  <meshStandardMaterial color={frameColor} emissive={frameColor} emissiveIntensity={0.6} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          <VolumetricBeam3D
+            position={[0, 6.2, 0]}
+            radiusTop={2.2}
+            radiusBottom={6.8}
+            height={14}
+            color={accentColor}
+            opacity={0.14}
+          />
+
+          {/* Curved Memory Wall */}
           {photos.slice(0, 5).map((photo, idx) => {
             const ang = ((idx - 2) / 4) * Math.PI * 0.55;
             const r = 8.4;
@@ -143,7 +176,7 @@ const Gallery3DScene: React.FC<{
           })}
 
           {/* Rotating Central 3D Carousel */}
-          <group ref={carouselRef} position={[0, 0.85, 0.5]}>
+          <group ref={carouselRef} position={[0, 0.9, 0.5]}>
             {photos.map((photo, idx) => {
               const ang = (idx / photos.length) * Math.PI * 2;
               const r = Math.min(4.8, Math.max(2.6, photos.length * 0.65));
@@ -153,7 +186,7 @@ const Gallery3DScene: React.FC<{
                   photo={photo}
                   position={[Math.sin(ang) * r, (idx % 2) * 0.6, Math.cos(ang) * r]}
                   rotation={[0, ang, 0]}
-                  scale={0.88}
+                  scale={0.9}
                   frameColor={frameColor}
                   accentColor={accentColor}
                   floatSpeed={0.9}
@@ -164,11 +197,10 @@ const Gallery3DScene: React.FC<{
             })}
           </group>
 
-          <Sparkles count={70} scale={[16, 8, 16]} size={2.4} color={frameColor} speed={0.3} />
+          <Sparkles count={85} scale={[16, 8, 16]} size={2.6} color={frameColor} speed={0.3} />
         </>
       ) : (
         <>
-          {/* PART E — 3D HEART COMPOSITION */}
           {heartSlots.map((slot, idx) => (
             <SharedPhotoFrame
               key={`heart-${slot.photo.id}-${idx}`}
@@ -194,32 +226,40 @@ const Gallery3DScene: React.FC<{
 export const Level07Memories: React.FC = () => {
   const {
     universe,
-    activePhotos,
-    updatePhotoCaption,
+    contentByUniverse,
+    level07Photos,
     setStage,
     selectUniverse,
     isMobile,
     muted,
     toggleMute,
-    setOpenPhotoStudioModal,
   } = useExperienceStore();
 
+  const content = contentByUniverse[universe];
   const isRithi = universe === 'rithi';
   const [view, setView] = useState<Level07View>('gallery');
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
-  // Automatic Slideshow State (Part B & C)
   const [slideIndex, setSlideIndex] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [progress, setProgress] = useState(0);
   const SLIDE_MS = 4500;
 
+  // Start the creator-configured dedicated Level 7 song for this universe (Rithi vs Krithi)!
   useEffect(() => {
     soundEngine.setMode('slideshow');
-  }, []);
+    soundEngine.playCustomSong(
+      content.level07SongUrl,
+      content.level07SongStartSec,
+      content.level07SongEndSec,
+    );
+    return () => {
+      soundEngine.stopCustomSong();
+    };
+  }, [content.level07SongUrl, content.level07SongStartSec, content.level07SongEndSec]);
 
   useEffect(() => {
-    if (view !== 'slideshow' || !playing || activePhotos.length === 0) return;
+    if (view !== 'slideshow' || !playing || level07Photos.length === 0) return;
 
     const start = performance.now();
     const interval = window.setInterval(() => {
@@ -228,8 +268,7 @@ export const Level07Memories: React.FC = () => {
       setProgress(pct);
 
       if (elapsed >= SLIDE_MS) {
-        if (slideIndex >= activePhotos.length - 1) {
-          // Part E: After the final photograph, transition into the 3D heart composition
+        if (slideIndex >= level07Photos.length - 1) {
           setProgress(100);
           setView('heart-finale');
         } else {
@@ -240,26 +279,30 @@ export const Level07Memories: React.FC = () => {
     }, 50);
 
     return () => window.clearInterval(interval);
-  }, [view, playing, slideIndex, activePhotos.length]);
+  }, [view, playing, slideIndex, level07Photos.length]);
 
   const startSlideshow = () => {
     soundEngine.unlock();
     soundEngine.setMode('slideshow');
+    soundEngine.playCustomSong(
+      content.level07SongUrl,
+      content.level07SongStartSec,
+      content.level07SongEndSec,
+    );
     setSlideIndex(0);
     setProgress(0);
     setPlaying(true);
     setView('slideshow');
   };
 
-  const currentSlide = activePhotos[slideIndex] || activePhotos[0];
-  const lightboxPhoto = lightboxIndex !== null ? activePhotos[lightboxIndex] : null;
+  const currentSlide = level07Photos[slideIndex] || level07Photos[0];
+  const lightboxPhoto = lightboxIndex !== null ? level07Photos[lightboxIndex] : null;
 
   return (
     <div
       className="relative min-h-[100dvh] w-full overflow-hidden bg-[#050711]"
       onPointerDown={() => soundEngine.unlock()}
     >
-      {/* 3D Canvas for Gallery & Heart Finale */}
       {view !== 'slideshow' && (
         <div className="fixed inset-0 z-0 h-[100dvh] w-full">
           <Canvas
@@ -268,10 +311,10 @@ export const Level07Memories: React.FC = () => {
           >
             <Gallery3DScene
               mode={view === 'heart-finale' ? 'heart-finale' : 'gallery'}
-              photos={activePhotos}
+              photos={level07Photos}
               isRithi={isRithi}
               onSelectPhoto={(photo) => {
-                const idx = activePhotos.findIndex((p) => p.id === photo.id);
+                const idx = level07Photos.findIndex((p) => p.id === photo.id);
                 setLightboxIndex(idx >= 0 ? idx : 0);
               }}
             />
@@ -279,40 +322,36 @@ export const Level07Memories: React.FC = () => {
         </div>
       )}
 
-      {/* Top Bar when in 3D Gallery or Heart Finale */}
+      {/* Clean Recipient Header (No Edit Photos button!) */}
       {view !== 'slideshow' && (
         <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-8">
-          <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.setMode(universe);
-                setStage('universe');
-              }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-4 py-2 text-xs font-medium text-white backdrop-blur-md hover:bg-black/80"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Back to World
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setOpenPhotoStudioModal(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-4 py-2 text-xs font-medium text-white backdrop-blur-md hover:bg-black/80"
-            >
-              <ImagePlus className="h-4 w-4" />
-              Edit Photos
-            </button>
-          </div>
-
           <button
             type="button"
-            onClick={toggleMute}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md"
+            onClick={() => {
+              soundEngine.setMode(universe);
+              setStage('universe');
+            }}
+            className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-4 py-2 text-xs font-medium text-white backdrop-blur-md hover:bg-black/80"
           >
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            <ArrowLeft className="h-4 w-4" />
+            Back to World
           </button>
+
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className="hidden items-center gap-2 rounded-full border border-white/15 bg-black/60 px-3.5 py-2 text-xs text-slate-200 backdrop-blur-md sm:flex">
+              <Music className="h-3.5 w-3.5 text-amber-300" />
+              <span>{content.level07SongTitle || (isRithi ? "Rithi's Song" : "Krithi's Song")}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+          </div>
         </header>
       )}
 
@@ -366,7 +405,6 @@ export const Level07Memories: React.FC = () => {
       {/* AUTOMATIC CINEMATIC SLIDESHOW (PART B, C, D) */}
       {view === 'slideshow' && currentSlide && (
         <div className="fixed inset-0 z-30 flex flex-col justify-between bg-[#050711]">
-          {/* Ambient Blurred Backdrop derived from current photograph */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <img
               src={currentSlide.dataUrl}
@@ -376,11 +414,17 @@ export const Level07Memories: React.FC = () => {
             <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/35 to-black/85" />
           </div>
 
-          {/* Top Bar */}
           <div className="relative z-10 flex items-center justify-between px-4 py-4 sm:px-8">
-            <span className="font-mono text-xs text-slate-300">
-              {slideIndex + 1} / {activePhotos.length}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-xs text-slate-300">
+                {slideIndex + 1} / {level07Photos.length}
+              </span>
+              <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-xs text-slate-300 sm:inline-flex">
+                <Music className="h-3 w-3 text-amber-300" />
+                {content.level07SongTitle}
+              </span>
+            </div>
+
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -402,11 +446,10 @@ export const Level07Memories: React.FC = () => {
             </div>
           </div>
 
-          {/* Framed Full-Aspect Photo with Smooth Crossfade & Slow Zoom */}
-          <div className="relative z-10 flex flex-1 items-center justify-center px-4 py-2 overflow-hidden">
+          <div className="relative z-10 flex flex-1 items-center justify-center overflow-hidden px-4 py-2">
             <AnimatePresence mode="wait">
               <motion.div
-                key={currentSlide.id}
+                key={`${currentSlide.id}-${slideIndex}`}
                 initial={{ opacity: 0, scale: slideIndex % 2 === 0 ? 0.96 : 1.07 }}
                 animate={{ opacity: 1, scale: slideIndex % 2 === 0 ? 1.05 : 0.99 }}
                 exit={{ opacity: 0 }}
@@ -425,19 +468,16 @@ export const Level07Memories: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          {/* Caption + Progress + Mobile-Friendly Controls (never covering photo faces) */}
+          {/* Read-only Caption + Progress + Controls */}
           <div className="relative z-10 mx-auto w-full max-w-2xl px-4 pb-6 pt-2">
-            <input
-              type="text"
-              value={currentSlide.caption}
-              onChange={(e) => updatePhotoCaption(currentSlide.id, e.target.value)}
-              aria-label="Edit photo caption"
+            <p
               className={`${
                 isRithi ? 'font-display' : 'font-krithi'
-              } mb-3 w-full bg-transparent text-center text-xl text-white placeholder:text-slate-400 focus:border-b focus:border-white/30 focus:outline-none sm:text-2xl`}
-            />
+              } mb-3 text-center text-xl text-white sm:text-2xl`}
+            >
+              {currentSlide.caption}
+            </p>
 
-            {/* Subtle Progress Indicator */}
             <div className="mb-4 h-1 w-full overflow-hidden rounded-full bg-white/15">
               <div
                 className={`h-full transition-[width] duration-75 ${
@@ -474,7 +514,7 @@ export const Level07Memories: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (slideIndex >= activePhotos.length - 1) {
+                  if (slideIndex >= level07Photos.length - 1) {
                     setView('heart-finale');
                   } else {
                     setSlideIndex((prev) => prev + 1);
@@ -513,19 +553,19 @@ export const Level07Memories: React.FC = () => {
           transition={{ duration: 1.1, delay: 0.4 }}
           className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex flex-col items-center px-4 text-center"
         >
-          <div className="pointer-events-auto max-w-2xl rounded-3xl border border-white/15 bg-black/65 px-6 py-6 backdrop-blur-xl sm:px-8">
+          <div className="pointer-events-auto max-w-2xl rounded-3xl border border-white/15 bg-black/70 px-6 py-6 backdrop-blur-xl sm:px-8">
             <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-amber-200">
-              NO MATTER HOW MANY DAYS PASS...
+              {content.level07ClosingLine1}
             </p>
             <h2
               className={`${
                 isRithi ? 'font-display' : 'font-krithi'
               } mt-2 text-[clamp(1.45rem,4vw,2.4rem)] font-semibold leading-snug text-white`}
             >
-              THESE MEMORIES WILL ALWAYS BE SPECIAL.
+              {content.level07ClosingLine2}
             </h2>
             <p className="mt-2 text-sm text-slate-200 sm:text-base">
-              THANK YOU FOR BEING PART OF MY LITTLE WORLD. ❤️
+              {content.level07ClosingSignoff}
             </p>
 
             <div className="mt-5 flex flex-wrap justify-center gap-2.5">
@@ -561,7 +601,7 @@ export const Level07Memories: React.FC = () => {
         </motion.div>
       )}
 
-      {/* Fullscreen Lightbox inside Gallery */}
+      {/* Fullscreen Lightbox */}
       <AnimatePresence>
         {lightboxPhoto && (
           <motion.div
@@ -579,15 +619,12 @@ export const Level07Memories: React.FC = () => {
               <X className="h-5 w-5" />
             </button>
 
-            <div
-              className="flex items-center gap-2 sm:gap-5"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="flex items-center gap-2 sm:gap-5" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={() =>
                   setLightboxIndex((prev) =>
-                    prev === null ? 0 : (prev - 1 + activePhotos.length) % activePhotos.length,
+                    prev === null ? 0 : (prev - 1 + level07Photos.length) % level07Photos.length,
                   )
                 }
                 aria-label="Previous photo"
@@ -606,7 +643,7 @@ export const Level07Memories: React.FC = () => {
                 type="button"
                 onClick={() =>
                   setLightboxIndex((prev) =>
-                    prev === null ? 0 : (prev + 1) % activePhotos.length,
+                    prev === null ? 0 : (prev + 1) % level07Photos.length,
                   )
                 }
                 aria-label="Next photo"

@@ -9,11 +9,9 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronDown,
-  Edit3,
   Flame,
   Gift,
   Heart,
-  Image as ImageIcon,
   LockOpen,
   SlidersHorizontal,
   Sparkles,
@@ -61,10 +59,9 @@ const KRITHI_LEVELS: LevelDescriptor[] = [
 export const UniverseExperience: React.FC = () => {
   const {
     universe,
-    activePhotos,
+    heroPhoto,
+    level02Photos,
     contentByUniverse,
-    updateArtifactMessage,
-    updateSecretMessage,
     setStage,
     currentLevel,
     setCurrentLevel,
@@ -76,7 +73,6 @@ export const UniverseExperience: React.FC = () => {
     toggleMute,
     volume,
     setVolume,
-    setOpenPhotoStudioModal,
   } = useExperienceStore();
 
   const isRithi = universe === 'rithi';
@@ -96,10 +92,8 @@ export const UniverseExperience: React.FC = () => {
   const [hiddenLetterOpen, setHiddenLetterOpen] = useState(false);
   const [secretModal, setSecretModal] = useState<'palaceOrLibrarySecret' | 'treasureOrHiddenLetter' | null>(null);
   const [candlesLit, setCandlesLit] = useState(true);
-  const [editingText, setEditingText] = useState(false);
   const [showAudioControls, setShowAudioControls] = useState(false);
 
-  // Sync Lenis + GSAP ScrollTrigger for genuine reversible vertical scroll storytelling
   useEffect(() => {
     window.scrollTo(0, 0);
     scrollProgressRef.current = 0;
@@ -236,8 +230,12 @@ export const UniverseExperience: React.FC = () => {
             {isRithi ? (
               <RithiUniverseScene
                 scrollProgressRef={scrollProgressRef}
-                photos={activePhotos}
+                heroPhoto={heroPhoto}
+                photos={level02Photos}
+                palacePhoto={content.palacePhoto}
+                treasurePhoto={content.treasurePhoto}
                 artifacts={content.artifacts}
+                cakePlaque={content.cakePlaque}
                 qualityTier={qualityTier}
                 reducedMotion={reducedMotion}
                 focusOverride={focusOverride}
@@ -248,7 +246,6 @@ export const UniverseExperience: React.FC = () => {
                 onSelectArtifact={(a) => {
                   soundEngine.playInteract('rithi');
                   setSelectedArtifact(a);
-                  setEditingText(false);
                 }}
                 onOpenTreasure={handleOpenTreasure}
                 onOpenPalaceSecret={handleOpenPalaceSecret}
@@ -260,8 +257,12 @@ export const UniverseExperience: React.FC = () => {
             ) : (
               <KrithiUniverseScene
                 scrollProgressRef={scrollProgressRef}
-                photos={activePhotos}
+                heroPhoto={heroPhoto}
+                photos={level02Photos}
+                palacePhoto={content.palacePhoto}
+                treasurePhoto={content.treasurePhoto}
                 artifacts={content.artifacts}
+                cakePlaque={content.cakePlaque}
                 qualityTier={qualityTier}
                 reducedMotion={reducedMotion}
                 focusOverride={focusOverride}
@@ -272,7 +273,6 @@ export const UniverseExperience: React.FC = () => {
                 onSelectArtifact={(a) => {
                   soundEngine.playInteract('krithi');
                   setSelectedArtifact(a);
-                  setEditingText(false);
                 }}
                 onOpenBook={handleOpenBook}
                 onOpenHiddenLetter={handleOpenHiddenLetter}
@@ -293,39 +293,26 @@ export const UniverseExperience: React.FC = () => {
         </Suspense>
       </div>
 
-      {/* Top Navigation HUD */}
+      {/* Top Navigation HUD (Zero Admin/Edit Clutter!) */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.setMode('opening');
-              setStage('opening');
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-3.5 py-2 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-black/75 sm:text-sm"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Portals</span>
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.setMode('opening');
+            setStage('opening');
+          }}
+          className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-3.5 py-2 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-black/75 sm:text-sm"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Portals</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setOpenPhotoStudioModal(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-3.5 py-2 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-black/75 sm:text-sm"
-          >
-            <ImageIcon className="h-4 w-4" />
-            <span>Memories</span>
-          </button>
-        </div>
-
-        {/* Center Level Indicator */}
         <div className="hidden rounded-full border border-white/10 bg-black/55 px-4 py-1.5 text-center backdrop-blur-md md:block">
           <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
             {isRithi ? 'RITHI' : 'KRITHI'} · LEVEL {activeMeta.code} / 07
           </span>
         </div>
 
-        {/* Right Controls */}
         <div className="pointer-events-auto relative flex items-center gap-2">
           <button
             type="button"
@@ -372,7 +359,7 @@ export const UniverseExperience: React.FC = () => {
         </div>
       </header>
 
-      {/* Level Jump Rail (Right on desktop, compact bottom-safe strip on mobile) */}
+      {/* Level Jump Rail */}
       <nav
         aria-label="Universe levels"
         className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/12 bg-black/65 px-2.5 py-1.5 backdrop-blur-md lg:bottom-auto lg:left-auto lg:right-5 lg:top-1/2 lg:-translate-x-0 lg:-translate-y-1/2 lg:flex-col lg:rounded-2xl lg:py-3"
@@ -407,53 +394,48 @@ export const UniverseExperience: React.FC = () => {
         </button>
       </nav>
 
-      {/* Scroll-Driven Storytelling Container (640vh across Levels 01-06) */}
-      <div ref={scrollTrackRef} className="relative z-10 pointer-events-none h-[640vh] w-full">
+      {/* Scroll-Driven Storytelling Container */}
+      <div ref={scrollTrackRef} className="pointer-events-none relative z-10 h-[640vh] w-full">
         {/* LEVEL 01 OVERLAY */}
-        <section className="flex h-[105vh] flex-col items-start justify-end px-5 pb-28 sm:px-12 lg:pb-20">
-          <div className="pointer-events-auto max-w-xl rounded-3xl border border-white/12 bg-black/45 p-5 backdrop-blur-md sm:p-7">
+        <section className="flex h-[105vh] flex-col items-start justify-end px-5 pb-28 sm:px-12 lg:pb-16">
+          <div className="pointer-events-auto max-w-md rounded-3xl border border-white/12 bg-black/50 p-5 backdrop-blur-md sm:p-6">
             <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
-              Level 01 · {activeMeta.level === 1 ? activeMeta.title : levels[0].title}
+              Level 01 · {levels[0].title}
             </p>
             <h1
               className={`${
                 isRithi ? 'font-display' : 'font-krithi'
-              } mt-2 text-[clamp(2rem,5vw,3.4rem)] font-semibold leading-[1.06] text-white`}
+              } mt-1.5 text-[clamp(1.9rem,4.6vw,3.1rem)] font-semibold leading-[1.06] text-white`}
             >
               {content.openingHeadline}
             </h1>
-            <p className="mt-2 text-base text-slate-100/90 sm:text-lg">{content.openingSubtext}</p>
-            <div className="mt-4 inline-flex items-center gap-2 text-xs text-slate-300">
+            <p className="mt-2 text-sm text-slate-100/90 sm:text-base">{content.openingSubtext}</p>
+            <div className="mt-3.5 inline-flex items-center gap-2 text-xs text-slate-300">
               <ChevronDown className="h-4 w-4 animate-bounce" />
               <span>Scroll down to travel through your universe</span>
             </div>
           </div>
         </section>
 
-        {/* LEVEL 02 OVERLAY */}
-        <section className="flex h-[105vh] flex-col items-end justify-center px-5 sm:px-12">
-          <div className="pointer-events-auto max-w-md rounded-3xl border border-white/12 bg-black/50 p-5 backdrop-blur-md sm:p-6">
+        {/* LEVEL 02 OVERLAY (Creator's Custom Message — Left-aligned so right 3D frames shine!) */}
+        <section className="flex h-[105vh] flex-col items-start justify-end px-5 pb-28 sm:px-12 lg:justify-center lg:pb-0">
+          <div className="pointer-events-auto max-w-md rounded-3xl border border-white/12 bg-black/55 p-5 backdrop-blur-md sm:p-6">
             <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
               Level 02 · {levels[1].title}
             </p>
             <h2 className={`${isRithi ? 'font-display' : 'font-krithi'} mt-1.5 text-3xl font-semibold text-white`}>
-              {levels[1].title}
+              {content.level02Title}
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-200">
-              Tap any floating 3D frame or rotating memory cube to inspect it closely, or manage your photographs anytime.
+            <p className="mt-2.5 text-sm leading-relaxed text-slate-100 sm:text-base">
+              {content.level02Message}
             </p>
-            <button
-              type="button"
-              onClick={() => setOpenPhotoStudioModal(true)}
-              className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-medium text-white transition hover:bg-white/20"
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              Manage Photographs ({activePhotos.length})
-            </button>
+            <p className="mt-3 text-xs text-slate-300">
+              Tap any floating 3D frame or rotating memory cube to view it closer.
+            </p>
           </div>
         </section>
 
-        {/* LEVEL 03 OVERLAY (5 Interactive Magical Objects) */}
+        {/* LEVEL 03 OVERLAY */}
         <section className="flex h-[108vh] flex-col items-start justify-center px-5 sm:px-12">
           <div className="pointer-events-auto max-w-lg rounded-3xl border border-white/12 bg-black/55 p-5 backdrop-blur-md sm:p-6">
             <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
@@ -463,7 +445,7 @@ export const UniverseExperience: React.FC = () => {
               {levels[2].title}
             </h2>
             <p className="mt-1.5 text-sm text-slate-300">
-              Tap any of the 5 glowing 3D keepsakes in the scene — or choose one below — to read and personalize its birthday message.
+              Tap any of the 5 glowing 3D keepsakes in the scene — or choose one below — to open its note.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               {content.artifacts.map((art) => (
@@ -473,7 +455,6 @@ export const UniverseExperience: React.FC = () => {
                   onClick={() => {
                     soundEngine.playInteract(universe);
                     setSelectedArtifact(art);
-                    setEditingText(false);
                   }}
                   className="min-h-[40px] rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/20"
                 >
@@ -484,8 +465,8 @@ export const UniverseExperience: React.FC = () => {
           </div>
         </section>
 
-        {/* LEVEL 04 OVERLAY (Memory Palace / Secret Library) */}
-        <section className="flex h-[108vh] flex-col items-end justify-center px-5 sm:px-12">
+        {/* LEVEL 04 OVERLAY (Right-aligned with lg:pr-24 so it NEVER touches the 01-07 rail) */}
+        <section className="flex h-[108vh] flex-col items-end justify-center px-5 sm:px-12 lg:pr-24">
           <div className="pointer-events-auto max-w-md rounded-3xl border border-white/12 bg-black/55 p-5 backdrop-blur-md sm:p-6">
             <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
               Level 04 · {levels[3].title}
@@ -495,8 +476,8 @@ export const UniverseExperience: React.FC = () => {
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-200">
               {isRithi
-                ? 'Explore the rose-gold palace gallery and tap the glowing Secret Door at the rear hall.'
-                : 'Step inside the two-tier circular library and tap the hinged enchanted book to open its secret chapter.'}
+                ? 'Step through the veined rose-marble palace hall and open the gilded Secret Doors.'
+                : 'Step inside the moonlit circular library and open the enchanted hinged tome.'}
             </p>
             <button
               type="button"
@@ -508,7 +489,7 @@ export const UniverseExperience: React.FC = () => {
               {isRithi ? <LockOpen className="h-4 w-4" /> : <BookOpen className="h-4 w-4" />}
               {isRithi
                 ? palaceDoorOpen
-                  ? 'Reveal Palace Secret'
+                  ? 'Read Palace Secret'
                   : 'Open Secret Palace Door'
                 : bookOpened
                   ? 'Read Opened Book'
@@ -517,7 +498,7 @@ export const UniverseExperience: React.FC = () => {
           </div>
         </section>
 
-        {/* LEVEL 05 OVERLAY (Secret Treasure / Hidden Room) */}
+        {/* LEVEL 05 OVERLAY */}
         <section className="flex h-[108vh] flex-col items-start justify-center px-5 sm:px-12">
           <div className="pointer-events-auto max-w-md rounded-3xl border border-white/12 bg-black/55 p-5 backdrop-blur-md sm:p-6">
             <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-300">
@@ -544,26 +525,26 @@ export const UniverseExperience: React.FC = () => {
           </div>
         </section>
 
-        {/* LEVEL 06 OVERLAY (Grand Celebration + Gate to Level 07) */}
-        <section className="flex h-[106vh] flex-col items-center justify-end px-4 pb-24 sm:pb-16">
-          <div className="pointer-events-auto w-full max-w-xl rounded-3xl border border-white/15 bg-black/60 p-6 text-center backdrop-blur-xl sm:p-8">
-            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-amber-200">
+        {/* LEVEL 06 OVERLAY — Compact bottom card so the 3D cake stands unobstructed above! */}
+        <section className="flex h-[106vh] flex-col items-center justify-end px-4 pb-20 sm:pb-8">
+          <div className="pointer-events-auto w-full max-w-lg rounded-3xl border border-white/15 bg-black/65 px-5 py-4 text-center backdrop-blur-xl sm:px-7 sm:py-5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-amber-200">
               Level 06 · Grand Celebration
             </p>
             <h2
               className={`${
                 isRithi ? 'font-display' : 'font-krithi'
-              } mt-2 text-[clamp(2rem,5vw,3.4rem)] font-bold leading-[1.05] text-white`}
+              } mt-1 text-[clamp(1.65rem,4vw,2.65rem)] font-bold leading-tight text-white`}
             >
               {content.celebrationHeadline}
             </h2>
-            <p className="mt-2 text-sm text-slate-200 sm:text-base">{content.celebrationSubtext}</p>
+            <p className="mt-1 text-xs text-slate-200 sm:text-sm">{content.celebrationSubtext}</p>
 
-            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+            <div className="mt-4 flex flex-col justify-center gap-2.5 sm:flex-row">
               <button
                 type="button"
                 onClick={handleToggleCandles}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-white/20"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-medium text-white transition hover:bg-white/20"
               >
                 <Flame className="h-4 w-4 text-amber-300" />
                 {candlesLit ? 'Make a Wish (Blow Candles)' : 'Relight Candles'}
@@ -575,7 +556,7 @@ export const UniverseExperience: React.FC = () => {
                   soundEngine.setMode('slideshow');
                   setStage('level07');
                 }}
-                className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-slate-950 shadow-xl transition hover:scale-[1.03] ${
+                className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-6 py-2 text-xs font-semibold text-slate-950 shadow-xl transition hover:scale-[1.03] ${
                   isRithi
                     ? 'bg-gradient-to-r from-pink-300 via-rose-300 to-amber-200'
                     : 'bg-gradient-to-r from-teal-300 via-sky-200 to-violet-300'
@@ -589,7 +570,6 @@ export const UniverseExperience: React.FC = () => {
         </section>
       </div>
 
-      {/* Clear Camera Swoop Pill if focused */}
       {focusOverride && (
         <div className="fixed bottom-20 left-1/2 z-30 -translate-x-1/2">
           <button
@@ -603,7 +583,7 @@ export const UniverseExperience: React.FC = () => {
         </div>
       )}
 
-      {/* Level 03 Editable Artifact Message Modal */}
+      {/* Read-Only Birthday Keepsake Letter Modal (Level 03) */}
       <AnimatePresence>
         {selectedArtifact && (
           <motion.div
@@ -638,34 +618,11 @@ export const UniverseExperience: React.FC = () => {
                 </button>
               </div>
 
-              {editingText ? (
-                <textarea
-                  rows={4}
-                  value={
-                    content.artifacts.find((a) => a.id === selectedArtifact.id)?.message ||
-                    selectedArtifact.message
-                  }
-                  onChange={(e) =>
-                    updateArtifactMessage(universe, selectedArtifact.id, e.target.value)
-                  }
-                  className="mt-4 w-full rounded-xl border border-white/15 bg-black/40 p-3 text-sm leading-relaxed text-white focus:border-white/40 focus:outline-none"
-                />
-              ) : (
-                <p className="mt-4 text-base leading-relaxed text-slate-200">
-                  {content.artifacts.find((a) => a.id === selectedArtifact.id)?.message ||
-                    selectedArtifact.message}
-                </p>
-              )}
+              <p className="mt-4 text-base leading-relaxed text-slate-100">
+                {selectedArtifact.message}
+              </p>
 
-              <div className="mt-5 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setEditingText((v) => !v)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  {editingText ? 'Done Editing' : 'Edit Message'}
-                </button>
+              <div className="mt-6 flex justify-end">
                 <button
                   type="button"
                   onClick={() => setSelectedArtifact(null)}
@@ -679,7 +636,7 @@ export const UniverseExperience: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* Level 04/05 Editable Secret Reveal Modal */}
+      {/* Read-Only Secret Reveal Letter Modal (Level 04 / Level 05) */}
       <AnimatePresence>
         {secretModal && (
           <motion.div
@@ -711,7 +668,7 @@ export const UniverseExperience: React.FC = () => {
                         : 'Secret Library Chapter'}
                   </p>
                   <h3 className={`${isRithi ? 'font-display' : 'font-krithi'} mt-1 text-2xl font-semibold text-white`}>
-                    A Special Note for {isRithi ? 'Rithi' : 'Krithi'}
+                    For {isRithi ? 'Rithi' : 'Krithi'}
                   </h3>
                 </div>
                 <button
@@ -726,17 +683,11 @@ export const UniverseExperience: React.FC = () => {
                 </button>
               </div>
 
-              <textarea
-                rows={4}
-                value={content[secretModal]}
-                onChange={(e) => updateSecretMessage(universe, secretModal, e.target.value)}
-                className="mt-4 w-full rounded-xl border border-white/15 bg-black/40 p-3.5 text-base leading-relaxed text-slate-100 focus:border-amber-300/50 focus:outline-none"
-              />
-              <p className="mt-2 text-xs text-slate-400">
-                You can customize this message directly — changes save automatically on your device.
+              <p className={`${isRithi ? 'font-display' : 'font-krithi'} mt-5 text-xl leading-relaxed text-slate-100`}>
+                {content[secretModal]}
               </p>
 
-              <div className="mt-5 flex justify-end">
+              <div className="mt-6 flex justify-end">
                 <button
                   type="button"
                   onClick={() => {

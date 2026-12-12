@@ -1,7 +1,6 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { ExperienceProvider, useExperienceStore } from './state/useExperienceStore';
 import { OpeningUniverse } from './components/opening/OpeningUniverse';
-import { PhotoStudio } from './components/photo/PhotoStudio';
 
 const UniverseExperience = lazy(() =>
   import('./components/universe/UniverseExperience').then((m) => ({
@@ -15,6 +14,12 @@ const Level07Memories = lazy(() =>
   })),
 );
 
+const AdminPortal = lazy(() =>
+  import('./components/admin/AdminPortal').then((m) => ({
+    default: m.AdminPortal,
+  })),
+);
+
 const StageFallback: React.FC = () => (
   <div className="flex h-[100dvh] w-full items-center justify-center bg-[#050711] text-slate-200">
     <div className="flex flex-col items-center gap-3">
@@ -25,12 +30,48 @@ const StageFallback: React.FC = () => (
 );
 
 const ExperienceRouter: React.FC = () => {
-  const { stage, openPhotoStudioModal, setOpenPhotoStudioModal } = useExperienceStore();
+  const { stage, selectUniverse, setStage } = useExperienceStore();
+  const [isAdminRoute, setIsAdminRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.hash.startsWith('#/admin'),
+  );
+
+  useEffect(() => {
+    const syncHash = () => {
+      const h = window.location.hash;
+      if (h.startsWith('#/admin')) {
+        setIsAdminRoute(true);
+      } else {
+        setIsAdminRoute(false);
+        if (h === '#rithi') {
+          selectUniverse('rithi');
+          setStage('universe');
+        } else if (h === '#krithi') {
+          selectUniverse('krithi');
+          setStage('universe');
+        }
+      }
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [selectUniverse, setStage]);
+
+  if (isAdminRoute) {
+    return (
+      <Suspense fallback={<StageFallback />}>
+        <AdminPortal
+          onExitToPublic={() => {
+            window.location.hash = '';
+            setIsAdminRoute(false);
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <main className="min-h-[100dvh] w-full bg-[#050711]">
       {stage === 'opening' && <OpeningUniverse />}
-      {stage === 'photo-studio' && <PhotoStudio />}
       {stage === 'universe' && (
         <Suspense fallback={<StageFallback />}>
           <UniverseExperience />
@@ -40,10 +81,6 @@ const ExperienceRouter: React.FC = () => {
         <Suspense fallback={<StageFallback />}>
           <Level07Memories />
         </Suspense>
-      )}
-
-      {openPhotoStudioModal && (
-        <PhotoStudio isModal onClose={() => setOpenPhotoStudioModal(false)} />
       )}
     </main>
   );
